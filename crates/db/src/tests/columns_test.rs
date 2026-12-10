@@ -451,7 +451,7 @@ fn users_sessions_accounts_boosts_and_rich_texts_read_each_column_into_its_own_f
         .unwrap();
 
         assert_eq!(User::find(&conn, user.id).unwrap(), user, "{layout:?}");
-        assert_eq!(Session::find_by_token(&conn, &session.token).unwrap(), Some(session), "{layout:?}");
+        assert_eq!(Session::find(&conn, session.id).unwrap(), session, "{layout:?}");
         assert_eq!(Account::first(&conn).unwrap(), Some(account), "{layout:?}");
         assert_eq!(Boost::for_message_ordered(&conn, boost.message_id).unwrap(), [boost], "{layout:?}");
         assert_eq!(RichTextRecord::find_for(&conn, "Message", rich_text.record_id, "body").unwrap(), Some(rich_text), "{layout:?}");

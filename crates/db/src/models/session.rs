@@ -47,11 +47,16 @@ impl Session {
         .or_not_found("Session")
     }
 
-    /// `Session.find_by(token:)`
+    /// `Session.find_by(token:)`, for an active user only: a session whose user has been
+    /// deactivated or banned authenticates nothing.
     pub fn find_by_token(conn: &Connection, token: &str) -> Result<Option<Self>> {
         query_one(
             conn,
-            concat!("SELECT ", session_columns!(), r#" FROM "sessions" WHERE "sessions"."token" = ? LIMIT 1"#),
+            concat!(
+                "SELECT ",
+                session_columns!(),
+                r#" FROM "sessions" WHERE "sessions"."token" = ? AND EXISTS (SELECT 1 FROM "users" WHERE "users"."id" = "sessions"."user_id" AND "users"."status" = 0) LIMIT 1"#
+            ),
             [token],
             Self::from_row,
         )
@@ -72,16 +77,20 @@ impl Session {
 
     /// `user.sessions.start!(user_agent:, ip_address:)`: a new 24-character base58
     /// `has_secure_token`, and `last_active_at ||= Time.now` in `before_create`.
-    pub fn start(tx: &mut Tx<'_>, user_id: i64, user_agent: Option<&str>, ip_address: Option<&str>) -> Result<Self> {
+    ///
+    /// `None` when the user isn't active. The caller read the user before this write began, and
+    /// a ban or deactivation may have committed since, so the insert checks the status itself.
+    pub fn start(tx: &mut Tx<'_>, user_id: i64, user_agent: Option<&str>, ip_address: Option<&str>) -> Result<Option<Self>> {
         let now = tx.now();
         let last_active_at = tx.now();
         let token = sql::base58(24);
-        let id: i64 = tx.conn().query_row_cached(
-            r#"INSERT INTO "sessions" ("created_at", "ip_address", "last_active_at", "token", "updated_at", "user_agent", "user_id") VALUES (?, ?, ?, ?, ?, ?, ?) RETURNING "id""#,
+        let id: Option<i64> = query_one(
+            tx.conn(),
+            r#"INSERT INTO "sessions" ("created_at", "ip_address", "last_active_at", "token", "updated_at", "user_agent", "user_id") SELECT ?, ?, ?, ?, ?, ?, "users"."id" FROM "users" WHERE "users"."id" = ? AND "users"."status" = 0 RETURNING "id""#,
             params![now, ip_address, last_active_at, token, now, user_agent, user_id],
             |r| r.get(0),
         )?;
-        Ok(Self {
+        Ok(id.map(|id| Self {
             id,
             user_id,
             token,
@@ -90,7 +99,7 @@ impl Session {
             last_active_at,
             created_at: now,
             updated_at: now,
-        })
+        }))
     }
 
     /// Whether [`Self::resume`] would refresh the session at `now`: its activity is over an hour old.

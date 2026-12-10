@@ -1,5 +1,5 @@
 //! Ports of reference/test/channels/**, plus the channels the reference doesn't test directly.
-use campfire_db::Session;
+use campfire_db::{Session, Status, User, UserChanges};
 use serde_json::json;
 
 use super::support::*;
@@ -29,7 +29,7 @@ async fn rejects_a_connection_without_or_with_a_bad_session_cookie() {
 async fn rejects_a_session_cookie_once_it_expires() {
     let app = start().await;
     let user_id = id("david");
-    let session = app.db.write(move |tx| Session::start(tx, user_id, Some("test"), Some("8.8.8.8"))).await.unwrap();
+    let session = app.db.write(move |tx| Session::start(tx, user_id, Some("test"), Some("8.8.8.8"))).await.unwrap().unwrap();
     let expires_at = app.now().jiff() + jiff::SignedDuration::from_secs(60);
     let cookie = app.cookie_with_token_expiring(&session.token, Some(expires_at));
 
@@ -37,6 +37,26 @@ async fn rejects_a_session_cookie_once_it_expires() {
     assert_eq!(client.next_text().await, r#"{"type":"welcome"}"#);
 
     app.clock.travel(jiff::SignedDuration::from_secs(61));
+    let mut client = app.connect_with_cookie(Some(&cookie)).await;
+    assert_eq!(client.until_closed().await, vec![r#"{"type":"disconnect","reason":"unauthorized","reconnect":false}"#.to_string()]);
+}
+
+#[tokio::test]
+async fn rejects_a_session_whose_user_is_no_longer_active() {
+    let app = start().await;
+    let user_id = id("david");
+    let cookie = app.cookie_for("david").await;
+    let mut client = app.connect_with_cookie(Some(&cookie)).await;
+    assert_eq!(client.next_text().await, r#"{"type":"welcome"}"#);
+
+    app.db
+        .write(move |tx| {
+            let mut user = User::find(tx.conn(), user_id)?;
+            user.update(tx, UserChanges { status: Some(Status::Banned), ..Default::default() })
+        })
+        .await
+        .unwrap();
+
     let mut client = app.connect_with_cookie(Some(&cookie)).await;
     assert_eq!(client.until_closed().await, vec![r#"{"type":"disconnect","reason":"unauthorized","reconnect":false}"#.to_string()]);
 }

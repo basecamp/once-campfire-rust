@@ -274,13 +274,15 @@ pub async fn authenticate_by(c: &Ctx, email_address: String, password: String) -
     tokio::task::spawn_blocking(move || User::authenticated(candidate, &password)).await.map_err(Error::internal)
 }
 
-/// `start_new_session_for(user)`
-pub async fn start_new_session_for(c: &mut Ctx, user: User) -> Result<Session> {
+/// `start_new_session_for(user)`. `None`, and nobody signed in, when the user stopped being
+/// active after the caller looked them up.
+pub async fn start_new_session_for(c: &mut Ctx, user: User) -> Result<Option<Session>> {
     let (user_agent, ip) = (c.request.user_agent().map(str::to_string), c.request.remote_ip()?.to_string());
     let user_id = user.id;
-    let session = c.app().write(move |tx| Session::start(tx, user_id, user_agent.as_deref(), Some(&ip))).await?;
+    let started = c.app().write(move |tx| Session::start(tx, user_id, user_agent.as_deref(), Some(&ip))).await?;
+    let Some(session) = started else { return Ok(None) };
     authenticated_as(c, session.clone(), Some(user), true).await?;
-    Ok(session)
+    Ok(Some(session))
 }
 
 /// `resume_session(session)`: refresh its activity (at most hourly), then authenticate as it.

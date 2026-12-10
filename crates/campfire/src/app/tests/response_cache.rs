@@ -133,7 +133,13 @@ async fn foreign_and_local_writers_change_cached_room_content() {
 
 #[tokio::test]
 async fn revoked_sessions_and_changed_tokens_cannot_reuse_private_responses() {
-    for mutation in ["DELETE FROM sessions WHERE user_id = ?", "UPDATE sessions SET token = 'rotated-token' WHERE user_id = ?"] {
+    for mutation in [
+        "DELETE FROM sessions WHERE user_id = ?",
+        "UPDATE sessions SET token = 'rotated-token' WHERE user_id = ?",
+        // Deactivated, then banned, with the session row still there.
+        "UPDATE users SET status = 1 WHERE id = ?",
+        "UPDATE users SET status = 2 WHERE id = ?",
+    ] {
         let Some((test, cookie, user, room)) = fixture().await else { return };
         let path = format!("/rooms/{room}");
         warm(&test, &path, &cookie).await;

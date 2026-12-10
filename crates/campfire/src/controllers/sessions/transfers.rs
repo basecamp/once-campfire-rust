@@ -28,9 +28,12 @@ pub async fn update(c: &mut Ctx) -> Result {
         Some(id) => c.app().read(move |conn| Ok(User::find_by_id(conn, id)?.filter(User::is_active))).await?,
         None => None,
     };
-    match user {
-        Some(user) => {
-            concerns::start_new_session_for(c, user).await?;
+    let session = match user {
+        Some(user) => concerns::start_new_session_for(c, user).await?,
+        None => None,
+    };
+    match session {
+        Some(_) => {
             let location = concerns::post_authenticating_url(c);
             c.redirect_to(&location)
         }

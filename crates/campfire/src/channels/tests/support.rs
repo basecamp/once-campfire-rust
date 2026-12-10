@@ -98,7 +98,7 @@ impl TestApp {
     /// A session cookie for the fixture user (`cookies.signed[:session_token]`).
     pub async fn cookie_for(&self, user: &str) -> String {
         let user_id = id(user);
-        let session = self.db.write(move |tx| Session::start(tx, user_id, Some("test"), Some("8.8.8.8"))).await.unwrap();
+        let session = self.db.write(move |tx| Session::start(tx, user_id, Some("test"), Some("8.8.8.8"))).await.unwrap().unwrap();
         self.cookie_with_token(&session.token)
     }
 
