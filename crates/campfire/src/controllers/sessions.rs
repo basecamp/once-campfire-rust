@@ -39,9 +39,13 @@ pub async fn create(c: &mut Ctx) -> Result {
         _ => None,
     };
 
-    match user {
-        Some(user) => {
-            concerns::start_new_session_for(c, user).await?;
+    let session = match user {
+        Some(user) => concerns::start_new_session_for(c, user).await?,
+        None => None,
+    };
+
+    match session {
+        Some(_) => {
             let location = concerns::post_authenticating_url(c);
             c.redirect_to(&location)
         }

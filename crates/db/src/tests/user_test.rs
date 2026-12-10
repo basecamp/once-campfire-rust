@@ -273,3 +273,41 @@ fn remove_banned_content() {
     assert_eq!(removed.len(), 5);
     assert!(t.read(|c| Message::by_creator(c, id("jz"))).is_empty());
 }
+
+// A sign-in reads the user, checks the password off the database, and only then starts the
+// session, so the user's status can change in between.
+
+fn with_status(t: &TestDb, label: &str, status: Status) -> i64 {
+    let mut user = user(t, label);
+    t.write(move |tx| user.update(tx, UserChanges { status: Some(status), ..Default::default() }));
+    id(label)
+}
+
+#[test]
+fn only_an_active_user_gets_a_new_session() {
+    for status in [Status::Banned, Status::Deactivated] {
+        let t = TestDb::new();
+        let kevin = with_status(&t, "kevin", status);
+
+        let session = t.write(move |tx| Session::start(tx, kevin, Some("ua"), Some("8.8.8.8")));
+
+        assert_eq!(session, None, "{status:?}");
+        assert_eq!(t.read(|c| Session::count_for_user(c, kevin)), 0, "{status:?}");
+    }
+}
+
+#[test]
+fn a_session_is_found_by_token_only_while_its_user_is_active() {
+    for status in [Status::Banned, Status::Deactivated] {
+        let t = TestDb::new();
+        let kevin = id("kevin");
+        let session = t.write(move |tx| Session::start(tx, kevin, Some("ua"), Some("8.8.8.8"))).unwrap();
+        assert!(t.read(|c| Session::find_by_token(c, &session.token)).is_some());
+
+        with_status(&t, "kevin", status);
+        assert_eq!(t.read(|c| Session::find_by_token(c, &session.token)), None, "{status:?}");
+
+        with_status(&t, "kevin", Status::Active);
+        assert!(t.read(|c| Session::find_by_token(c, &session.token)).is_some(), "{status:?}");
+    }
+}

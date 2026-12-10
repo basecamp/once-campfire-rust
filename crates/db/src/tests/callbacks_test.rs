@@ -102,7 +102,7 @@ fn boosts_are_ordered_by_creation() {
 fn session_start_and_resume() {
     let t = TestDb::new();
     let david = id("david");
-    let session = t.write(move |tx| Session::start(tx, david, Some("ua"), Some("1.2.3.4")));
+    let session = t.write(move |tx| Session::start(tx, david, Some("ua"), Some("1.2.3.4"))).unwrap();
     assert_eq!(session.token.len(), 24);
     assert!(session.token.chars().all(|c| c.is_ascii_alphanumeric() && !"0OIl".contains(c)));
     assert_eq!(t.read(|c| Session::find_by_token(c, &session.token)).unwrap().id, session.id);
