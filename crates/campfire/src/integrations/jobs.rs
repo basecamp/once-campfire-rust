@@ -56,13 +56,62 @@ pub fn web_push_pool(config: &Config, db: &Database) -> Option<web_push::Pool> {
         }
     };
     let db = db.clone();
-    Some(web_push::Pool::new(Network::system(), vapid, move |id| {
-        db.write_blocking(move |tx| match PushSubscription::find(tx.conn(), id) {
-            Ok(subscription) => subscription.destroy(tx),
+    Some(
+        web_push::Pool::new(Network::system(), vapid, destroy_invalid_subscription(db.clone()))
+            .checking_before_retries(still_saved(db.clone())),
+    )
+}
+
+/// `Push::Subscription.find_by(id:)&.destroy`, unless a rotation has given the row an endpoint or
+/// keys that haven't failed.
+pub(crate) fn destroy_invalid_subscription(db: Database) -> impl Fn(&PushSubscription) -> campfire_db::Result<()> + Send + 'static {
+    move |failed| {
+        let failed = failed.clone();
+        db.write_blocking(move |tx| match PushSubscription::find(tx.conn(), failed.id) {
+            Ok(saved) if !same_subscription(&saved, &failed) => Ok(()),
+            Ok(saved) => saved.destroy(tx),
             Err(campfire_db::Error::RecordNotFound(_)) => Ok(()),
             Err(error) => Err(error),
         })
-    }))
+    }
+}
+
+/// The same owner, endpoint and keys.
+fn same_subscription(saved: &PushSubscription, other: &PushSubscription) -> bool {
+    saved.user_id == other.user_id
+        && saved.endpoint == other.endpoint
+        && saved.p256dh_key == other.p256dh_key
+        && saved.auth_key == other.auth_key
+}
+
+/// A queued notification's subscription's unread count, while it's still saved as it was.
+pub(crate) fn still_saved(
+    db: Database,
+) -> impl Fn(&PushSubscription) -> futures_util::future::BoxFuture<'static, Option<i64>> + Send + Sync + 'static {
+    move |queued| {
+        let (db, queued) = (db.clone(), queued.clone());
+        Box::pin(async move {
+            let id = queued.id;
+            let saved = db
+                .read(move |conn| {
+                    let saved = PushSubscription::find(conn, id)?;
+                    let endpoint = saved.endpoint.clone().unwrap_or_default();
+                    let shared = PushSubscription::shared_with_another_user(conn, saved.user_id, &endpoint)?;
+                    let badge = saved.badge(conn)?;
+                    Ok((saved, (!shared).then_some(badge)))
+                })
+                .await;
+            match saved {
+                Ok((saved, badge)) => badge.filter(|_| same_subscription(&saved, &queued)),
+                Err(campfire_db::Error::RecordNotFound(_)) => None,
+                // Can't tell, and the user may have removed the device: a retry is only a retry.
+                Err(error) => {
+                    tracing::warn!(subscription_id = id, "Web Push retry dropped: couldn't read the subscription: {error}");
+                    None
+                }
+            }
+        })
+    }
 }
 
 /// `Bot::WebhookJob#perform(bot, message)`: `bot.deliver_webhook(message)`, i.e.
