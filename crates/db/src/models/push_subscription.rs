@@ -115,8 +115,8 @@ impl PushSubscription {
     }
 
     /// Whether a user other than `user_id` has a subscription with this endpoint: one browser
-    /// shared by two accounts, which Rails allowed. Nothing is delivered to it until one of them
-    /// saves it again (with a tap), which takes it from the other.
+    /// shared by two accounts, which Rails allowed. Message delivery skips shared endpoints;
+    /// the browser needs a fresh subscription.
     pub fn shared_with_another_user(conn: &Connection, user_id: i64, endpoint: &str) -> Result<bool> {
         use rusqlite::OptionalExtension;
         let sql = r#"SELECT 1 FROM "push_subscriptions" WHERE "push_subscriptions"."endpoint" = ? AND "push_subscriptions"."user_id" != ? LIMIT 1"#;

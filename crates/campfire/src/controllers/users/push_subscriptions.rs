@@ -65,7 +65,7 @@ pub async fn create(c: &mut Ctx) -> Result {
     Ok(c.head(match saved {
         Outcome::Saved => StatusCode::OK,
         Outcome::Invalid => StatusCode::UNPROCESSABLE_ENTITY,
-        Outcome::NotReplaceable => StatusCode::CONFLICT,
+        Outcome::Conflict => StatusCode::CONFLICT,
         Outcome::SignedOut => StatusCode::UNAUTHORIZED,
     }))
 }
@@ -80,9 +80,8 @@ pub async fn create(c: &mut Ctx) -> Result {
 /// subscribed, needs a tap. A replacement already saved (by another tab, or the service worker)
 /// is a no-op.
 ///
-/// A browser's subscription is one account's: saving it (a tap) takes it from any other account
-/// that had it, as when someone signs in to a browser another account had subscribed. Rails
-/// would leave both, and the browser would get the other account's notifications too.
+/// A save never transfers a subscription between accounts. The browser can unsubscribe and
+/// request a fresh endpoint on a tap; the server can't tell a tap from any other save.
 fn save(
     tx: &mut campfire_db::Tx<'_>,
     session_id: Option<i64>,
@@ -99,14 +98,14 @@ fn save(
         return Ok(Outcome::SignedOut);
     }
     let user_id = candidate.user_id;
-    let existing = find_by(tx.conn(), user_id, params)?;
-    // Only a tap takes a browser another account shares, on either side of a swap.
-    if let Some(old) = &replacing
-        && (belongs_to_another_user(tx.conn(), user_id, old)?
-            || belongs_to_another_user(tx.conn(), user_id, candidate.endpoint.as_deref().unwrap_or_default())?)
-    {
-        return Ok(Outcome::NotReplaceable);
+    // Check both plain saves and rotations in the write, even for an exact match on a
+    // legacy shared endpoint. Knowing the endpoint isn't proof of ownership.
+    for endpoint in candidate.endpoint.iter().chain(&replacing) {
+        if belongs_to_another_user(tx.conn(), user_id, endpoint)? {
+            return Ok(Outcome::Conflict);
+        }
     }
+    let existing = find_by(tx.conn(), user_id, params)?;
     let kept = match (existing, &replacing) {
         // Existing endpoints must pass current validations
         (Some(existing), _) if !existing.validate(resolve).is_empty() => return Ok(Outcome::Invalid),
@@ -120,7 +119,7 @@ fn save(
             Err(error) => return Err(error),
         },
         (None, Some(old)) => {
-            let Some(row) = id_for_endpoint(tx.conn(), user_id, old)? else { return Ok(Outcome::NotReplaceable) };
+            let Some(row) = id_for_endpoint(tx.conn(), user_id, old)? else { return Ok(Outcome::Conflict) };
             if !candidate.validate(resolve).is_empty() {
                 return Ok(Outcome::Invalid);
             }
@@ -134,8 +133,6 @@ fn save(
         let sql = r#"DELETE FROM "push_subscriptions" WHERE "push_subscriptions"."user_id" = ? AND "push_subscriptions"."endpoint" IN (?, ?) AND "push_subscriptions"."id" != ?"#;
         tx.conn().execute_cached(sql, rusqlite::params![user_id, old, candidate.endpoint, kept])?;
     }
-    let sql = r#"DELETE FROM "push_subscriptions" WHERE "push_subscriptions"."endpoint" = ? AND "push_subscriptions"."user_id" != ?"#;
-    tx.conn().execute_cached(sql, rusqlite::params![candidate.endpoint, user_id])?;
     Ok(Outcome::Saved)
 }
 
@@ -143,8 +140,8 @@ fn save(
 enum Outcome {
     Saved,
     Invalid,
-    /// The subscription it was to replace isn't this user's (any more).
-    NotReplaceable,
+    /// The endpoint belongs to another user or the old one is no longer ours to replace.
+    Conflict,
     SignedOut,
 }
 
@@ -189,7 +186,7 @@ fn push_subscription_params(c: &Ctx) -> Result<ParamMap> {
 }
 
 /// Whether the user has this exact subscription, and no other user has it too: a browser shared
-/// that way (as an upgraded Rails database may have it) needs a tap, which takes it for one.
+/// that way (as an upgraded Rails database may have it) needs a fresh subscription.
 fn registered_for_user(conn: &Connection, user_id: i64, params: &ParamMap) -> campfire_db::Result<bool> {
     let (Some(endpoint), Some(key), Some(auth)) = (params.str("endpoint"), params.str("p256dh_key"), params.str("auth_key")) else {
         return Ok(false);
@@ -266,7 +263,7 @@ mod tests {
         assert!(!registered_for_user(&conn, saved.user_id, &ParamMap::new()).unwrap());
 
         // The same browser saved for another user as well (Rails allowed it): neither is told
-        // it's registered, so a tap settles whose it is.
+        // it's registered, so the browser subscribes afresh on a tap.
         params.insert("auth_key", "auth".into());
         conn.pragma_update(None, "query_only", false).unwrap();
         run_write(&conn, &env, |tx| {
@@ -314,7 +311,7 @@ mod tests {
         assert_eq!(endpoints(&conn, alice), [old]);
 
         // Another user can't take over Alice's device by claiming to replace it.
-        assert_eq!(save_as(bob, new, Some(old)), Outcome::NotReplaceable);
+        assert_eq!(save_as(bob, new, Some(old)), Outcome::Conflict);
         assert!(endpoints(&conn, bob).is_empty());
 
         let id = PushSubscription::for_user(&conn, alice).unwrap()[0].id;
@@ -325,7 +322,7 @@ mod tests {
         // Once the old endpoint is gone (removed by the user, or expired), only a tap brings
         // the device back.
         let rotated_again = "https://fcm.googleapis.com/fcm/send/newer";
-        assert_eq!(save_as(alice, rotated_again, Some(old)), Outcome::NotReplaceable);
+        assert_eq!(save_as(alice, rotated_again, Some(old)), Outcome::Conflict);
         assert_eq!(endpoints(&conn, alice), [new]);
 
         assert_eq!(save_as(alice, "https://attacker.example.com/collect", None), Outcome::Invalid);
@@ -339,21 +336,17 @@ mod tests {
         assert_eq!(endpoints(&conn, alice), [new]);
 
         // Claiming to replace an endpoint with itself still needs it to be the user's.
-        assert_eq!(save_as(bob, new, Some(new)), Outcome::NotReplaceable);
+        assert_eq!(save_as(bob, new, Some(new)), Outcome::Conflict);
         assert!(endpoints(&conn, bob).is_empty());
 
         // Bob signs in on Alice's browser and subscribes it with a tap. When Alice is back, her
         // remembered endpoint can't quietly take Bob's subscription too.
         let bobs = "https://fcm.googleapis.com/fcm/send/bobs";
         assert_eq!(save_as(bob, bobs, None), Outcome::Saved);
-        assert_eq!(save_as(alice, bobs, Some(new)), Outcome::NotReplaceable);
+        assert_eq!(save_as(alice, bobs, Some(new)), Outcome::Conflict);
+        assert_eq!(save_as(alice, bobs, None), Outcome::Conflict, "a plain save can't claim Bob's endpoint either");
         assert_eq!(endpoints(&conn, alice), [new]);
         assert_eq!(endpoints(&conn, bob), [bobs]);
-
-        // Alice taps the bell on that browser: it's hers now, and no longer Bob's.
-        assert_eq!(save_as(alice, bobs, None), Outcome::Saved);
-        assert_eq!(endpoints(&conn, alice), [new, bobs]);
-        assert!(endpoints(&conn, bob).is_empty());
 
         // A browser both have (from Rails) isn't swapped away by either...
         let shared = "https://fcm.googleapis.com/fcm/send/shared";
@@ -364,15 +357,16 @@ mod tests {
             Ok(())
         })
         .unwrap();
-        assert_eq!(save_as(bob, "https://fcm.googleapis.com/fcm/send/split", Some(shared)), Outcome::NotReplaceable);
+        assert_eq!(save_as(bob, "https://fcm.googleapis.com/fcm/send/split", Some(shared)), Outcome::Conflict);
+        assert_eq!(save_as(bob, shared, None), Outcome::Conflict, "even when Bob already has an exact match");
+        assert!(PushSubscription::find(&conn, alices.id).is_ok());
+        assert!(PushSubscription::find(&conn, bobs_row.id).is_ok());
         // ...and once one removes it, it's no one's.
         run_write(&conn, &env, |tx| PushSubscription::destroy_by_endpoint_for_everyone(tx, alice, shared)).unwrap();
         assert!(!endpoints(&conn, bob).contains(&shared.to_string()));
         // Naming an endpoint the user never had removes nothing.
-        let only_bobs = "https://fcm.googleapis.com/fcm/send/only-bobs";
-        assert_eq!(save_as(bob, only_bobs, None), Outcome::Saved);
-        run_write(&conn, &env, |tx| PushSubscription::destroy_by_endpoint_for_everyone(tx, alice, only_bobs)).unwrap();
-        assert_eq!(endpoints(&conn, bob), [only_bobs]);
+        run_write(&conn, &env, |tx| PushSubscription::destroy_by_endpoint_for_everyone(tx, alice, bobs)).unwrap();
+        assert_eq!(endpoints(&conn, bob), [bobs]);
     }
 
     #[test]

@@ -134,10 +134,10 @@ behavior changes and compatibility limits are listed below.
   server accepts a swap (`replacing`, else 409) only while the old endpoint is still the user's and
   the new one isn't another user's, and keeps the row's id; so a removed device, or a browser
   another account has since subscribed, needs a tap, and a tap subscribes afresh. A browser's
-  subscription belongs to one account: saving it takes it from any other (Rails keeps both).
-  A shared endpoint gets no message notifications and can't be verified or swapped until a tap
-  settles whose it is. Removing it from one account (from the device list, by signing out, or
-  by deactivation) removes it from both.
+  subscription belongs to one account: even a plain save returns 409 if another account has
+  that endpoint. The browser must subscribe with a fresh endpoint. An endpoint already shared
+  under Rails gets no message notifications and can't be verified or swapped. Removing it from
+  one account (from the device list, by signing out, or by deactivation) removes it from both.
 - **Push on sign-out:** pages and the service worker take turns through Web Locks. A save gives
   up the lock and aborts after 20 seconds. Sign-out waits up to 30 seconds for the server's
   answer and can be retried. Other open tabs remember an unanswered sign-out for up to a minute

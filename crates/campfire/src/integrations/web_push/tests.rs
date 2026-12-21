@@ -404,8 +404,7 @@ async fn pushes_messages_and_destroys_expired_subscriptions() {
     assert!(still_saved(&queued).await.is_none(), "a removed device gets no retry");
 }
 
-/// A browser two accounts share (Rails allowed it) gets neither's notifications until one of them
-/// takes it with a tap.
+/// An endpoint two accounts share (Rails allowed it) gets neither's message notifications.
 #[tokio::test(flavor = "multi_thread")]
 async fn nothing_goes_to_a_browser_two_accounts_share() {
     use campfire_db::{Message, NewMessage};

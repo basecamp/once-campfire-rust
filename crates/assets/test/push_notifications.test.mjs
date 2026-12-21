@@ -246,6 +246,7 @@ function browser({ account = "1", permission = "granted", current = null, server
     if (server.offline) throw new TypeError("Failed to fetch")
     const endpoint = json.push_subscription.endpoint
     if (url.endsWith("?verify=1")) return reply(200, { registered: (server.endpoints ?? []).includes(endpoint) })
+    if (endpoint === server.otherAccountEndpoint) return reply(409)
     if (json.replacing && !(server.endpoints ?? []).includes(json.replacing)) return reply(409)
     server.endpoints = [ ...(server.endpoints ?? []).filter((e) => e !== json.replacing), endpoint ]
     return reply(200)
@@ -336,6 +337,25 @@ test("a check that fails changes nothing", async () => {
   assert.equal(page.frame.children[0].images[1].hidden, false)
   await bell.attemptToSubscribe()
   assert.equal(page.subscription.endpoint, "https://push.example/a", "a network failure doesn't throw the subscription away")
+})
+
+test("a plain save refused for another account's endpoint reconnects with a fresh subscription on the next tap", async () => {
+  const endpoint = "https://push.example/other"
+  const server = { offline: true, otherAccountEndpoint: endpoint }
+  const page = browser({ current: endpoint, server })
+  const { bell } = await connectBell(page) // verification couldn't tell whose endpoint it was
+  server.offline = false
+  await bell.attemptToSubscribe()
+  assert.equal(saves(page)[0].replacing, undefined)
+  assert.equal(saves(page)[0].push_subscription.endpoint, endpoint)
+  assert.equal(page.storage.has(KEY), false)
+  assert.deepEqual(page.events, [])
+
+  await bell.attemptToSubscribe()
+  await settle()
+  assert.notEqual(page.subscription.endpoint, endpoint)
+  assert.deepEqual(server.endpoints, [ page.subscription.endpoint ])
+  assert.deepEqual(page.events, [ "ready" ])
 })
 
 test("coming back to the page asks the server again, and brings the bell back if push broke", async () => {

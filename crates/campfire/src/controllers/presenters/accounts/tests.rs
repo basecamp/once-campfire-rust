@@ -537,8 +537,13 @@ async fn push_subscriptions_are_verified_and_replaced_only_by_their_owner() {
     kevin.sign_in(&test.label("emails.kevin")).await;
     let reply = kevin.request(Method::POST, "/users/me/push_subscriptions?verify=1", &[], Some(("application/json", verify.clone()))).await;
     assert_eq!(reply.text(), r#"{"registered":false}"#, "another user's subscription isn't theirs");
+    let plain = r#"{"push_subscription":{"endpoint":"https://updates.push.services.mozilla.com/wpush/v2/parity-firefox","p256dh_key":"a","auth_key":"b"}}"#;
+    let reply = kevin.request(Method::POST, "/users/me/push_subscriptions", &[], Some(("application/json", plain.into()))).await;
+    assert_eq!(reply.status, StatusCode::CONFLICT, "a plain save can't claim another user's endpoint with different keys");
     let reply = kevin.request(Method::POST, "/users/me/push_subscriptions", &[], Some(("application/json", replacement.to_string()))).await;
     assert_eq!(reply.status, StatusCode::CONFLICT, "nor can they replace it");
+    let reply = david.request(Method::POST, "/users/me/push_subscriptions?verify=1", &[], Some(("application/json", verify))).await;
+    assert_eq!(reply.text(), r#"{"registered":true}"#, "the original subscription is still usable");
 
     let owners = |endpoint: &'static str| {
         test.booted.app.db.read(move |conn| {
