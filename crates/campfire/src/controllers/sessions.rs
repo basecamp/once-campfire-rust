@@ -55,8 +55,11 @@ pub async fn create(c: &mut Ctx) -> Result {
 
 pub async fn destroy(c: &mut Ctx) -> Result {
     concerns::before_actions(c, Before::default()).await?;
-    remove_push_subscription(c).await?;
+    // Unlike Rails, the session ends first: a subscription saved meanwhile (by another tab, or
+    // the service worker) is refused once it has, or removed here if it landed before.
+    let push_subscription = push_subscription_to_remove(c);
     concerns::terminate_current_session(c).await?;
+    remove_push_subscription(c, push_subscription).await?;
     let root = c.url_for(&campfire_routes::root());
     c.redirect_to(&root)
 }
@@ -84,11 +87,16 @@ async fn render_new(c: &mut Ctx, status: StatusCode) -> Result {
     framed_page!(c, status, |ctx| sessions::New { ctx, email_address: email_address.clone(), help_contact: help_contact.clone() }).await
 }
 
-/// `Push::Subscription.destroy_by(endpoint: params[:push_subscription_endpoint], user_id: Current.user.id)`
-async fn remove_push_subscription(c: &mut Ctx) -> Result<()> {
-    let Some(endpoint) = c.param_str("push_subscription_endpoint").map(str::to_string) else { return Ok(()) };
-    let Some(user_id) = current_user(c).map(|user| user.id) else { return Ok(()) };
-    c.app().write(move |tx| PushSubscription::destroy_by_endpoint(tx, user_id, &endpoint)).await
+fn push_subscription_to_remove(c: &Ctx) -> Option<(i64, String)> {
+    let endpoint = c.param_str("push_subscription_endpoint")?.to_string();
+    Some((current_user(c)?.id, endpoint))
+}
+
+/// `Push::Subscription.destroy_by(endpoint: params[:push_subscription_endpoint], user_id: Current.user.id)`,
+/// along with any other account's rows for the same browser (which was unsubscribed).
+async fn remove_push_subscription(c: &mut Ctx, subscription: Option<(i64, String)>) -> Result<()> {
+    let Some((user_id, endpoint)) = subscription else { return Ok(()) };
+    c.app().write(move |tx| PushSubscription::destroy_by_endpoint_for_everyone(tx, user_id, &endpoint)).await
 }
 
 // --- Rate limiting ---------------------------------------------------------------------------------

@@ -428,7 +428,13 @@ fn pwa_manifest_and_service_worker() {
     .unwrap();
     // Rails HTML-escapes the values into the JSON (README, Known differences)
     assert_eq!(json, golden(name, "json").replace("&amp;", "&"));
-    assert_eq!(pwa::SERVICE_WORKER_JS, golden("service_worker", "js"));
+    // The service worker diverges for push reliability (README, Known differences), still
+    // handling the same events with the same payload.
+    let reference = golden("service_worker", "js");
+    for handled in ["\"push\"", "\"notificationclick\"", "showNotification(title, options)", "setAppBadge?."] {
+        assert!(reference.contains(handled) && pwa::SERVICE_WORKER_JS.contains(handled), "{handled}");
+    }
+    assert!(pwa::SERVICE_WORKER_JS.contains("\"pushsubscriptionchange\""));
 }
 
 #[test]

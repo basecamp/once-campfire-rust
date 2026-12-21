@@ -287,9 +287,10 @@ async function captureFragment(state: State, target: Target, env: CaptureEnv, ba
 }
 
 // `notifications: granted`: the browser reports permission granted and an existing push
-// subscription, which is what notifications_controller.js#isEnabled checks before it dispatches
+// subscription, which is what notifications_controller.js checks before it dispatches
 // notifications:ready (the bell's involvement frame loads on it). Headless browsers have no push
-// service, so the subscription is a stand-in; nothing here posts it to the server.
+// service, so the subscription is a stand-in: the seeded david_firefox one (parity/seeds/default.rb),
+// because the Rust app's bell asks the server whether it has the subscription first.
 // WebKit's iPhone emulation has no Notification at all (iOS Safari only has it in an installed
 // PWA); granted means a browser that has it, so a stand-in is defined there.
 const NOTIFICATIONS_GRANTED = `(() => {
@@ -297,12 +298,14 @@ const NOTIFICATIONS_GRANTED = `(() => {
   Object.defineProperty(Notification, "permission", { configurable: true, get: () => "granted" })
   Notification.requestPermission = () => Promise.resolve("granted")
   if (!navigator.serviceWorker) return
+  const endpoint = "https://updates.push.services.mozilla.com/wpush/v2/parity-firefox"
+  const keys = { p256dh: "BFirefoxKeyRIXcMgkdjhRnFZaYjjGvo00dydRQbCpQTuXFjLaCPSE7ofxi19awgGc3Doqa1RmYQqsbQDfQTifFZgc", auth: "firefoxAuthKeyAAAAAAAAA" }
   const subscription = {
-    endpoint: "https://push.parity.invalid/subscription",
-    toJSON: () => ({ endpoint: "https://push.parity.invalid/subscription", keys: { p256dh: "parity", auth: "parity" } }),
+    endpoint,
+    toJSON: () => ({ endpoint, keys }),
     unsubscribe: () => Promise.resolve(true),
   }
-  const registration = { pushManager: { getSubscription: () => Promise.resolve(subscription), subscribe: () => Promise.resolve(subscription) } }
+  const registration = { active: {}, pushManager: { getSubscription: () => Promise.resolve(subscription), subscribe: () => Promise.resolve(subscription) } }
   navigator.serviceWorker.getRegistration = () => Promise.resolve(registration)
 })()`
 
