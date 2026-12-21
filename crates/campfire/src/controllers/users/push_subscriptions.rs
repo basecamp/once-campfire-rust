@@ -46,6 +46,11 @@ pub async fn create(c: &mut Ctx) -> Result {
     // the user removed nor another user's subscription comes back without a tap. The old row
     // goes in the same write, so the device isn't notified twice.
     let replacing = c.param_str("replacing").map(str::to_owned);
+    // A worker queued behind sign-out can outlive the Web Lock. Its same-origin fetch
+    // carries the browser's pause cookie even though it can't read localStorage.
+    if replacing.is_some() && c.cookies.get("campfire_push_paused") == Some("1") {
+        return Ok(c.head(StatusCode::CONFLICT));
+    }
     let value = |key: &str| params.get(key).and_then(|p| p.to_s());
     let candidate = PushSubscription::new(
         user_id,

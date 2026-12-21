@@ -542,6 +542,9 @@ async fn push_subscriptions_are_verified_and_replaced_only_by_their_owner() {
     assert_eq!(reply.status, StatusCode::CONFLICT, "a plain save can't claim another user's endpoint with different keys");
     let reply = kevin.request(Method::POST, "/users/me/push_subscriptions", &[], Some(("application/json", replacement.to_string()))).await;
     assert_eq!(reply.status, StatusCode::CONFLICT, "nor can they replace it");
+    david.cookies.insert("campfire_push_paused".into(), "1".into());
+    let reply = david.request(Method::POST, "/users/me/push_subscriptions", &[], Some(("application/json", replacement.to_string()))).await;
+    assert_eq!(reply.status, StatusCode::CONFLICT, "the worker can't rotate the endpoint while sign-out is pending");
     let reply = david.request(Method::POST, "/users/me/push_subscriptions?verify=1", &[], Some(("application/json", verify))).await;
     assert_eq!(reply.text(), r#"{"registered":true}"#, "the original subscription is still usable");
 

@@ -25,10 +25,12 @@ export default class extends Controller {
       // late, or for a minute), so other tabs' taps keep waiting on it.
       const answered = () => markSignedOut(account, { replacing: pending })
       let answer
+      const cleanup = new AbortController()
       try {
-        await withinTime(this.#unsubscribeFromWebPush(account), CLEANUP_WAIT)
+        await withinTime(this.#unsubscribeFromWebPush(account, cleanup.signal), CLEANUP_WAIT)
       } catch {
       } finally {
+        cleanup.abort()
         answer = await this.#submit(answered)
       }
       // Still signed in (offline, say), or no answer yet: the button works
@@ -37,13 +39,13 @@ export default class extends Controller {
     }, { unbounded: true })
   }
 
-  #unsubscribeFromWebPush(account) {
+  #unsubscribeFromWebPush(account, signal) {
     // The server deletes the endpoint sent with the sign-out. Without a
     // subscription in the browser, that's the one the server last confirmed
     // (or the one a failed attempt sent).
     this.pushSubscriptionEndpointTarget.value = rememberedEndpoint(account) ?? this.pushSubscriptionEndpointTarget.value ?? ""
     forgetConfirmedEndpoint(account)
-    return this.#unsubscribe()
+    return this.#unsubscribe(signal)
   }
 
   // The server's answer to this submission ({ success }), or undefined when
@@ -76,14 +78,14 @@ export default class extends Controller {
     })
   }
 
-  async #unsubscribe() {
+  async #unsubscribe(signal) {
     if ("serviceWorker" in navigator) {
       const registration = await navigator.serviceWorker.getRegistration(window.location.origin)
 
-      if (registration) {
+      if (registration && !signal.aborted) {
         const subscription = await registration.pushManager.getSubscription()
 
-        if (subscription) {
+        if (subscription && !signal.aborted) {
           this.pushSubscriptionEndpointTarget.value = subscription.endpoint
           await subscription.unsubscribe()
         }

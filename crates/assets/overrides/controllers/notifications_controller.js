@@ -18,6 +18,7 @@ let staleEndpoint
 const ACTIVATION_TIMEOUT = 10_000
 // Saves hold the lock sign-out waits for, so they give up rather than hang.
 const SAVE_TIMEOUT = 15_000
+const VERIFY_TIMEOUT = 10_000
 // The longest anyone holds the lock. Past it the next in line (sign-out, say)
 // goes ahead, and the holder saves nothing more.
 const HOLD_LIMIT = 20_000
@@ -52,7 +53,10 @@ export default class extends Controller {
 
   // A page Turbo restores from its cache gets a new controller, which needs the
   // bell in the frame to put it back later; the room's settings load again.
-  #restoreBellBeforeCache = () => this.#restoreBell()
+  #restoreBellBeforeCache = () => {
+    this.#restoreBell()
+    this.#isReady = false
+  }
 
   // An installed app is often resumed rather than reloaded. Meanwhile the push
   // service may have rotated its endpoint, or the server let it go.
@@ -144,12 +148,16 @@ export default class extends Controller {
 
   // Whether the server has this subscription, or null when it couldn't say.
   async #verify(body) {
+    const controller = new AbortController()
+    const timer = setTimeout(() => controller.abort(), VERIFY_TIMEOUT)
     try {
-      const response = await post(this.subscriptionsUrlValue + "?verify=1", { body, responseKind: "json" })
+      const response = await post(this.subscriptionsUrlValue + "?verify=1", { body, responseKind: "json", signal: controller.signal })
       if (!response.ok || response.redirected) return null
       return (await response.json).registered === true
     } catch {
       return null
+    } finally {
+      clearTimeout(timer)
     }
   }
 
@@ -163,9 +171,8 @@ export default class extends Controller {
       }
 
       const saved = await exclusively(async (lease) => {
-        // A sign-out under way in another tab (one that began after this page
-        // loaded) is ending this session: subscribe nothing for it.
-        if (signingOutSince(this.#account, performance.timeOrigin)) return false
+        // A new tab can still have the session another tab is ending.
+        if (signingOut(this.#account)) return false
         const saved = await this.#save(await this.#subscribe(), { lease })
         if (saved) resumeAfterSignOut(this.#account)
         return saved
@@ -255,7 +262,7 @@ export default class extends Controller {
     if (this.#isReady) return
     this.#isReady = true
     onNextEventLoopTick(() => {
-      if (this.element.isConnected) this.dispatch("ready")
+      if (this.#isReady && this.element.isConnected) this.dispatch("ready")
     })
   }
 
@@ -295,17 +302,21 @@ export default class extends Controller {
   // Once ready, the room's notification settings replace the bell. If push
   // stops working after that, put the bell back so it can be tapped again.
   #restoreBell() {
-    if (this.hasBellTarget || !this.#bell) return
+    if (!this.#bell) return
     const frame = this.element.querySelector("turbo-frame")
     if (!frame) return
-    frame.removeAttribute("src")
-    frame.removeAttribute("complete")
-    frame.replaceChildren(this.#bell.cloneNode(true))
+    // Turbo may already be rendering settings, or about to set src on the next
+    // tick. Detach that frame so a late response can only change the old one.
+    if (this.hasBellTarget && !frame.hasAttribute("src") && !this.#isReady) return
+    const fresh = frame.cloneNode(false)
+    for (const attribute of [ "src", "complete", "busy", "aria-busy" ]) fresh.removeAttribute(attribute)
+    fresh.replaceChildren(this.#bell.cloneNode(true))
+    frame.replaceWith(fresh)
   }
 
   #showBellAlert() {
-    this.#isReady = false
     this.#restoreBell()
+    this.#isReady = false
     if (!this.hasBellTarget) return
     this.bellTarget.querySelectorAll("img").forEach((img, i) => img.hidden = i === 0)
   }
@@ -413,10 +424,9 @@ function signedOut(account) {
   return signOutMark(account) !== null
 }
 
-// Whether a sign-out that began after `since` (a time) is still under way.
-function signingOutSince(account, since) {
+function signingOut(account) {
   const [ state, at ] = (signOutMark(account) ?? "").split(":")
-  return state === "pending" && Number(at) >= since && Date.now() - Number(at) < PENDING_SIGN_OUT
+  return state === "pending" && Date.now() - Number(at) < PENDING_SIGN_OUT
 }
 
 // Marks a sign-out pending (answering the mark), or done; `replacing` makes
@@ -426,6 +436,7 @@ export function markSignedOut(account, { pending = false, replacing } = {}) {
   if (!account) return
   const mark = pending ? `pending:${Date.now()}` : "done"
   if (replacing !== undefined && signOutMark(account) !== replacing) return
+  if (pending) pauseRotations(true)
   try {
     localStorage.setItem(signingOutKey(account), mark)
   } catch {}
@@ -433,8 +444,19 @@ export function markSignedOut(account, { pending = false, replacing } = {}) {
 }
 
 function resumeAfterSignOut(account) {
+  pauseRotations(false)
   try {
     if (account) localStorage.removeItem(signingOutKey(account))
+  } catch {}
+}
+
+// A queued worker can't read localStorage. Its same-origin fetch carries this
+// session cookie even after the Web Lock expires. Only a successful tap lifts
+// the pause; a missing sign-out response mustn't restart automatic rotation.
+function pauseRotations(paused) {
+  try {
+    const value = paused ? "1" : "; Max-Age=0"
+    document.cookie = `campfire_push_paused=${value}; Path=/users/me/push_subscriptions; SameSite=Strict`
   } catch {}
 }
 
