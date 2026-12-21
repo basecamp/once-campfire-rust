@@ -104,6 +104,7 @@ jobs:
           node verification/test/sidebar-reload.mjs crates/assets/overrides/controllers/rooms_list_controller.js
           node verification/test/editor-preservation.mjs crates/assets/overrides/controllers/rooms_list_controller.js
           node verification/test/autocomplete-json.mjs crates/assets/overrides/lib/autocomplete/base_autocomplete_handler.js
+          node --test --test-timeout=30000 crates/assets/test/
 
   # Dependencies declared but not used (cargo-shear reads the source; no build). Crates it can't
   # see through, like the assets build script's `#[path]` modules, are listed under
