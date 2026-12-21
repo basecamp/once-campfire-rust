@@ -84,29 +84,34 @@ fn same_subscription(saved: &PushSubscription, other: &PushSubscription) -> bool
         && saved.auth_key == other.auth_key
 }
 
-/// A queued notification's subscription's unread count, while it's still saved as it was.
+/// A saved device alone isn't enough: during backoff the recipient may have lost access
+/// to the room, or the message may have been edited or removed.
 pub(crate) fn still_saved(
     db: Database,
-) -> impl Fn(&PushSubscription) -> futures_util::future::BoxFuture<'static, Option<i64>> + Send + Sync + 'static {
-    move |queued| {
-        let (db, queued) = (db.clone(), queued.clone());
+) -> impl Fn(&web_push::Notification) -> futures_util::future::BoxFuture<'static, Option<i64>> + Send + Sync + 'static {
+    move |notification| {
+        let (db, queued, source) = (db.clone(), notification.subscription.clone(), notification.source.clone());
         Box::pin(async move {
+            let source = source?;
             let id = queued.id;
             let saved = db
                 .read(move |conn| {
                     let saved = PushSubscription::find(conn, id)?;
-                    let endpoint = saved.endpoint.clone().unwrap_or_default();
-                    let shared = PushSubscription::shared_with_another_user(conn, saved.user_id, &endpoint)?;
+                    let Some(endpoint) = saved.endpoint.as_deref() else { return Ok(None) };
+                    if !same_subscription(&saved, &queued) || PushSubscription::shared_with_another_user(conn, saved.user_id, endpoint)? {
+                        return Ok(None);
+                    }
                     let badge = saved.badge(conn)?;
-                    Ok((saved, (!shared).then_some(badge)))
+                    let current = Message::find_reachable(conn, saved.user_id, source.id)?;
+                    Ok((current == *source).then_some(badge))
                 })
                 .await;
             match saved {
-                Ok((saved, badge)) => badge.filter(|_| same_subscription(&saved, &queued)),
+                Ok(badge) => badge,
                 Err(campfire_db::Error::RecordNotFound(_)) => None,
                 // Can't tell, and the user may have removed the device: a retry is only a retry.
                 Err(error) => {
-                    tracing::warn!(subscription_id = id, "Web Push retry dropped: couldn't read the subscription: {error}");
+                    tracing::warn!(subscription_id = id, "Web Push retry dropped: couldn't check eligibility: {error}");
                     None
                 }
             }

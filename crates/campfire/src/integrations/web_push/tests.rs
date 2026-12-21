@@ -87,7 +87,7 @@ async fn push_service_with_headers(status: u16, reason: &str, headers: &[(&str, 
 }
 
 fn notification(subscription: PushSubscription) -> Notification {
-    Notification { title: "t".into(), body: "b".into(), path: "/".into(), badge: 0, subscription }
+    Notification { title: "t".into(), body: "b".into(), path: "/".into(), badge: 0, subscription, source: None }
 }
 
 #[test]
@@ -99,6 +99,7 @@ fn encodes_the_message_like_json_generate() {
         path: "/rooms/1".into(),
         badge: 3,
         subscription: PushSubscription::new(1, None, None, None, None),
+        source: None,
     };
     assert_eq!(notification.encoded_message(), expected["message"].as_str().unwrap());
 }
@@ -113,6 +114,7 @@ fn the_longest_payload_fits_a_push_message() {
         path: format!("/rooms/{}", i64::MIN),
         badge: i64::MIN,
         subscription: receiver.subscription(1, "https://fcm.googleapis.com/fcm/send/abc"),
+        source: None,
     };
     let subscription = &notification.subscription;
     let body = encryption::encrypt(
@@ -364,6 +366,7 @@ async fn pushes_messages_and_destroys_expired_subscriptions() {
     let pool = Pool::new(gone.net.clone(), vapid(), crate::integrations::jobs::destroy_invalid_subscription(t.db.clone()));
     let before = t.db.read(PushSubscription::count).await.unwrap();
     let message = create(t.clone()).await;
+    let source = Arc::new(message.clone());
     let (queued_pool, now, rich_text) = (pool.clone(), t.db.env().now(), t.db.env().rich_text.clone());
     t.db.read(move |conn| push_message(&queued_pool, conn, &*rich_text, &message, now)).await.unwrap();
     pool.shutdown().await;
@@ -373,15 +376,16 @@ async fn pushes_messages_and_destroys_expired_subscriptions() {
     // to a subscription still saved as it was.
     let id = TestDb::id("david_chrome");
     let queued = t.db.read(move |conn| PushSubscription::find(conn, id)).await.unwrap();
+    let retry = Notification { source: Some(source), ..notification(queued.clone()) };
     let still_saved = crate::integrations::jobs::still_saved(t.db.clone());
-    assert!(still_saved(&queued).await.is_some());
+    assert!(still_saved(&retry).await.is_some());
     t.db.write(move |tx| {
         tx.conn().execute("UPDATE push_subscriptions SET endpoint = 'https://fcm.googleapis.com/fcm/send/rotated' WHERE id = ?", [id])?;
         Ok(())
     })
     .await
     .unwrap();
-    assert!(still_saved(&queued).await.is_none());
+    assert!(still_saved(&retry).await.is_none());
     let destroy = Arc::new(crate::integrations::jobs::destroy_invalid_subscription(t.db.clone()));
     let (destroying, failed) = (destroy.clone(), queued.clone());
     tokio::task::spawn_blocking(move || destroying(&failed)).await.unwrap().unwrap();
@@ -399,9 +403,37 @@ async fn pushes_messages_and_destroys_expired_subscriptions() {
     let (destroying, failed) = (destroy.clone(), queued.clone());
     tokio::task::spawn_blocking(move || destroying(&failed)).await.unwrap().unwrap();
     assert!(t.db.read(move |conn| PushSubscription::find(conn, id)).await.is_ok(), "the rekeyed row stays");
-    assert!(still_saved(&queued).await.is_none());
+    assert!(still_saved(&retry).await.is_none());
     t.db.write(move |tx| PushSubscription::find(tx.conn(), id)?.destroy(tx)).await.unwrap();
-    assert!(still_saved(&queued).await.is_none(), "a removed device gets no retry");
+    assert!(still_saved(&retry).await.is_none(), "a removed device gets no retry");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_retry_requires_the_message_to_still_be_reachable_on_the_same_device() {
+    use campfire_db::{Membership, NewMessage};
+    let t = tokio::task::spawn_blocking(TestDb::new).await.unwrap();
+    let message =
+        t.db.write(|tx| {
+            Message::create(
+                tx,
+                NewMessage {
+                    room_id: TestDb::id("designers"),
+                    creator_id: TestDb::id("david"),
+                    body: Some("Room message".into()),
+                    ..Default::default()
+                },
+            )
+        })
+        .await
+        .unwrap();
+    let id = TestDb::id("kevin_chrome");
+    let device = t.db.read(move |conn| PushSubscription::find(conn, id)).await.unwrap();
+    let retry = Notification { source: Some(Arc::new(message)), ..notification(device) };
+    let eligible = crate::integrations::jobs::still_saved(t.db.clone());
+    assert!(eligible(&retry).await.is_some());
+    t.db.write(|tx| Membership::find(tx.conn(), TestDb::id("kevin_designers"))?.destroy(tx)).await.unwrap();
+    assert!(t.db.read(move |conn| PushSubscription::find(conn, id)).await.is_ok());
+    assert!(eligible(&retry).await.is_none(), "membership was revoked during backoff");
 }
 
 /// An endpoint two accounts share (Rails allowed it) gets neither's message notifications.
@@ -429,13 +461,15 @@ async fn nothing_goes_to_a_browser_two_accounts_share() {
         attachment_blob_id: None,
     };
     let message: Message = t.db.write(move |tx| Message::create(tx, attributes)).await.unwrap();
+    let source = Arc::new(message.clone());
     let (now, rich_text) = (t.db.env().now(), t.db.env().rich_text.clone());
     let (_, everything, mentions) = t.db.read(move |conn| PushSubscription::pushes_for(conn, &*rich_text, &message, now)).await.unwrap();
     let endpoint = t.db.read(move |conn| PushSubscription::find(conn, kevin_chrome)).await.unwrap().endpoint;
     assert!(everything.iter().chain(&mentions).all(|s| s.endpoint != endpoint), "{everything:?} {mentions:?}");
     assert!(!everything.is_empty() || !mentions.is_empty(), "others still get it");
     let queued = t.db.read(move |conn| PushSubscription::find(conn, kevin_chrome)).await.unwrap();
-    assert!(crate::integrations::jobs::still_saved(t.db.clone())(&queued).await.is_none(), "nor a retry");
+    let retry = Notification { source: Some(source), ..notification(queued) };
+    assert!(crate::integrations::jobs::still_saved(t.db.clone())(&retry).await.is_none(), "nor a retry");
 }
 
 fn expected_endpoint_suffix(_t: &TestDb, id: i64) -> String {
@@ -560,8 +594,8 @@ async fn a_device_removed_while_its_push_waits_gets_no_retry() {
     let asked = Arc::new(Mutex::new(Vec::new()));
     let log = asked.clone();
     let pool = Pool::with_retry_delays(service.net.clone(), vapid(), &[Duration::from_millis(1); 3], ignore_invalid)
-        .checking_before_retries(move |subscription| {
-            log.lock().unwrap().push(subscription.id);
+        .checking_before_retries(move |notification| {
+            log.lock().unwrap().push(notification.subscription.id);
             async { None }
         });
     pool.deliver_later(notification(Receiver::new().subscription(9, "https://fcm.googleapis.com/fcm/send/abc")));

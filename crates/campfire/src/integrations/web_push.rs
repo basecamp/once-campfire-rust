@@ -9,6 +9,7 @@ pub mod encryption;
 pub mod pool;
 mod vapid;
 
+use std::sync::Arc;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use campfire_db::{Connection, Message, PushPayload, PushSubscription, RichText, Timestamp};
@@ -41,17 +42,25 @@ pub struct Notification {
     pub path: String,
     pub badge: i64,
     pub subscription: PushSubscription,
+    // Shared across recipients, never serialized. Inline test notifications have no message.
+    pub source: Option<Arc<Message>>,
 }
 
 impl Notification {
     /// `subscription.notification(**payload)`: the badge is `user.memberships.unread.count`.
-    pub fn build(conn: &Connection, subscription: &PushSubscription, payload: &PushPayload) -> campfire_db::Result<Self> {
+    fn build(
+        conn: &Connection,
+        subscription: &PushSubscription,
+        payload: &PushPayload,
+        source: &Arc<Message>,
+    ) -> campfire_db::Result<Self> {
         Ok(Self {
             title: payload.title.clone(),
             body: payload.body.clone(),
             path: payload.path.clone(),
             badge: subscription.badge(conn)?,
             subscription: subscription.clone(),
+            source: Some(source.clone()),
         })
     }
 
@@ -256,6 +265,7 @@ pub async fn deliver_test_notification(
         path: path.to_string(),
         badge,
         subscription: subscription.clone(),
+        source: None,
     };
     notification.deliver(net, vapid).await.map(|_| ())
 }
@@ -272,8 +282,9 @@ pub fn push_message(
 ) -> campfire_db::Result<PushPayload> {
     let (payload, everything, mentions) = PushSubscription::pushes_for(conn, rich_text, message, now)?;
     tracing::debug!(message_id = message.id, eligible = everything.len() + mentions.len(), "Web Push selection");
-    pool.queue(conn, &payload, everything)?;
-    pool.queue(conn, &payload, mentions)?;
+    let source = Arc::new(message.clone());
+    pool.queue(conn, &payload, &source, everything)?;
+    pool.queue(conn, &payload, &source, mentions)?;
     Ok(payload)
 }
 

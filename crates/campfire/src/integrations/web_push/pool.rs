@@ -16,7 +16,7 @@ use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, mpsc};
 use std::time::Duration;
 
-use campfire_db::{Connection, PushPayload, PushSubscription};
+use campfire_db::{Connection, Message, PushPayload, PushSubscription};
 use tokio::sync::Semaphore;
 
 use super::{Notification, VapidConfig};
@@ -39,9 +39,8 @@ const MAX_COOLDOWNS: usize = 10_000;
 const MAX_LATENESS: Duration = Duration::from_secs(600);
 
 type Handler = Box<dyn Fn(&PushSubscription) -> Result<(), String> + Send>;
-/// The subscription's unread count now, or `None` when it's no longer saved as it was when the
-/// notification was built.
-type StillSaved = Arc<dyn Fn(&PushSubscription) -> std::pin::Pin<Box<dyn std::future::Future<Output = Option<i64>> + Send>> + Send + Sync>;
+/// The unread count now, or `None` when the device or message is no longer eligible.
+type StillSaved = Arc<dyn Fn(&Notification) -> std::pin::Pin<Box<dyn std::future::Future<Output = Option<i64>> + Send>> + Send + Sync>;
 
 #[derive(Clone)]
 pub struct Pool {
@@ -123,10 +122,16 @@ impl Pool {
 
     /// `queue(payload, subscriptions)`: in id order (`find_each`), each subscription's
     /// notification is built here (counting its badge) and delivered on the pool.
-    pub fn queue(&self, conn: &Connection, payload: &PushPayload, mut subscriptions: Vec<PushSubscription>) -> campfire_db::Result<()> {
+    pub(super) fn queue(
+        &self,
+        conn: &Connection,
+        payload: &PushPayload,
+        source: &Arc<Message>,
+        mut subscriptions: Vec<PushSubscription>,
+    ) -> campfire_db::Result<()> {
         subscriptions.sort_by_key(|s| s.id);
         for subscription in &subscriptions {
-            self.deliver_later(Notification::build(conn, subscription, payload)?);
+            self.deliver_later(Notification::build(conn, subscription, payload, source)?);
         }
         Ok(())
     }
@@ -179,7 +184,7 @@ impl Pool {
     /// pool is shared.
     pub fn checking_before_retries<F, Fut>(mut self, still_saved: F) -> Self
     where
-        F: Fn(&PushSubscription) -> Fut + Send + Sync + 'static,
+        F: Fn(&Notification) -> Fut + Send + Sync + 'static,
         Fut: std::future::Future<Output = Option<i64>> + Send + 'static,
     {
         Arc::get_mut(&mut self.inner).expect("a pool not yet shared").still_saved = Some(Arc::new(move |s| Box::pin(still_saved(s))));
@@ -269,8 +274,8 @@ impl Inner {
             if waiting.is_some()
                 && let Some(still_saved) = &self.still_saved
             {
-                let Some(badge) = still_saved(&notification.subscription).await else {
-                    return tracing::debug!(subscription_id = id, "Web Push retry dropped: the subscription was removed or changed");
+                let Some(badge) = still_saved(&notification).await else {
+                    return tracing::debug!(subscription_id = id, "Web Push retry dropped: device or message no longer eligible");
                 };
                 notification.badge = badge;
             }
