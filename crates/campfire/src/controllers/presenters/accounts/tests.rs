@@ -519,6 +519,38 @@ async fn profile_sidebar_and_user_pages() {
     assert_eq!(reply.status, StatusCode::UNPROCESSABLE_ENTITY, "an http endpoint fails validation");
 }
 
+/// The bell's check, and a replacement that must name an endpoint the user still has.
+#[tokio::test]
+async fn push_subscriptions_are_verified_and_replaced_only_by_their_owner() {
+    let Some(test) = boot_seed("default").await else { return };
+    let firefox = r#""endpoint":"https://updates.push.services.mozilla.com/wpush/v2/parity-firefox","p256dh_key":"BFirefoxKeyRIXcMgkdjhRnFZaYjjGvo00dydRQbCpQTuXFjLaCPSE7ofxi19awgGc3Doqa1RmYQqsbQDfQTifFZgc","auth_key":"firefoxAuthKeyAAAAAAAAA""#;
+    let verify = format!(r#"{{"push_subscription":{{{firefox}}}}}"#);
+    let replacement = r#"{"push_subscription":{"endpoint":"https://updates.push.services.mozilla.com/wpush/v2/rotated","p256dh_key":"a","auth_key":"b"},"replacing":"https://updates.push.services.mozilla.com/wpush/v2/parity-firefox"}"#;
+
+    let mut david = test.browser("198.51.100.19");
+    david.sign_in(&test.label("emails.david")).await;
+    let reply = david.request(Method::POST, "/users/me/push_subscriptions?verify=1", &[], Some(("application/json", verify.clone()))).await;
+    assert_eq!(reply.status, StatusCode::OK);
+    assert_eq!(reply.text(), r#"{"registered":true}"#);
+
+    let mut kevin = test.browser("198.51.100.20");
+    kevin.sign_in(&test.label("emails.kevin")).await;
+    let reply = kevin.request(Method::POST, "/users/me/push_subscriptions?verify=1", &[], Some(("application/json", verify.clone()))).await;
+    assert_eq!(reply.text(), r#"{"registered":false}"#, "another user's subscription isn't theirs");
+    let reply = kevin.request(Method::POST, "/users/me/push_subscriptions", &[], Some(("application/json", replacement.to_string()))).await;
+    assert_eq!(reply.status, StatusCode::CONFLICT, "nor can they replace it");
+
+    let owners = |endpoint: &'static str| {
+        test.booted.app.db.read(move |conn| {
+            let mut statement = conn.prepare("SELECT user_id FROM push_subscriptions WHERE endpoint = ?")?;
+            Ok(statement.query_map([endpoint], |row| row.get::<_, i64>(0))?.collect::<Result<Vec<_>, _>>()?)
+        })
+    };
+    let david: i64 = test.label("users.david").parse().unwrap();
+    assert_eq!(owners("https://updates.push.services.mozilla.com/wpush/v2/parity-firefox").await.unwrap(), [david]);
+    assert!(owners("https://updates.push.services.mozilla.com/wpush/v2/rotated").await.unwrap().is_empty());
+}
+
 #[tokio::test]
 async fn bans_and_unbans() {
     let Some(test) = boot_seed("default").await else { return };

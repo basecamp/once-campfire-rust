@@ -114,6 +114,15 @@ impl PushSubscription {
         Ok(())
     }
 
+    /// Whether a user other than `user_id` has a subscription with this endpoint: one browser
+    /// shared by two accounts, which Rails allowed. Nothing is delivered to it until one of them
+    /// saves it again (with a tap), which takes it from the other.
+    pub fn shared_with_another_user(conn: &Connection, user_id: i64, endpoint: &str) -> Result<bool> {
+        use rusqlite::OptionalExtension;
+        let sql = r#"SELECT 1 FROM "push_subscriptions" WHERE "push_subscriptions"."endpoint" = ? AND "push_subscriptions"."user_id" != ? LIMIT 1"#;
+        Ok(conn.query_row_cached(sql, params![endpoint, user_id], |_| Ok(())).optional()?.is_some())
+    }
+
     /// `Push::Subscription.destroy_by(endpoint:, user_id:)`
     pub fn destroy_by_endpoint(tx: &mut Tx<'_>, user_id: i64, endpoint: &str) -> Result<()> {
         let ids: Vec<i64> = query_all(
@@ -124,6 +133,18 @@ impl PushSubscription {
         )?;
         for id in ids {
             tx.conn().execute_cached(r#"DELETE FROM "push_subscriptions" WHERE "push_subscriptions"."id" = ?"#, [id])?;
+        }
+        Ok(())
+    }
+
+    /// [`Self::destroy_by_endpoint`], and, when another account shared that browser (as Rails
+    /// allowed), its rows too: removing the browser from one account mustn't hand it to the
+    /// other unasked. Only an endpoint the user had is removed from anyone.
+    pub fn destroy_by_endpoint_for_everyone(tx: &mut Tx<'_>, user_id: i64, endpoint: &str) -> Result<()> {
+        use rusqlite::OptionalExtension;
+        let sql = r#"SELECT 1 FROM "push_subscriptions" WHERE "push_subscriptions"."endpoint" = ? AND "push_subscriptions"."user_id" = ? LIMIT 1"#;
+        if tx.conn().query_row_cached(sql, params![endpoint, user_id], |_| Ok(())).optional()?.is_some() {
+            tx.conn().execute_cached(r#"DELETE FROM "push_subscriptions" WHERE "push_subscriptions"."endpoint" = ?"#, [endpoint])?;
         }
         Ok(())
     }
@@ -178,11 +199,12 @@ impl PushSubscription {
         })
     }
 
-    /// `push_subscriptions_for_users_involved_in_everything`
+    /// `push_subscriptions_for_users_involved_in_everything`, less any endpoint shared with
+    /// another user (see [`Self::shared_with_another_user`]); likewise for mentions.
     pub fn for_users_involved_in_everything(conn: &Connection, room_id: i64, creator_id: i64, now: Timestamp) -> Result<Vec<Self>> {
         query_all(
             conn,
-            r#"SELECT "push_subscriptions".* FROM "push_subscriptions" INNER JOIN "users" ON "users"."id" = "push_subscriptions"."user_id" INNER JOIN "memberships" ON "memberships"."user_id" = "users"."id" WHERE ("memberships"."connected_at" IS NULL OR "memberships"."connected_at" < ?) AND "memberships"."room_id" = ? AND "memberships"."user_id" != ? AND "memberships"."involvement" = 'everything'"#,
+            r#"SELECT "push_subscriptions".* FROM "push_subscriptions" INNER JOIN "users" ON "users"."id" = "push_subscriptions"."user_id" INNER JOIN "memberships" ON "memberships"."user_id" = "users"."id" WHERE ("memberships"."connected_at" IS NULL OR "memberships"."connected_at" < ?) AND "memberships"."room_id" = ? AND "memberships"."user_id" != ? AND "memberships"."involvement" = 'everything' AND NOT EXISTS (SELECT 1 FROM "push_subscriptions" "shared" WHERE "shared"."endpoint" = "push_subscriptions"."endpoint" AND "shared"."user_id" != "push_subscriptions"."user_id")"#,
             params![Membership::connection_cutoff(now), room_id, creator_id],
             Self::from_row,
         )
@@ -200,7 +222,7 @@ impl PushSubscription {
             return Ok(Vec::new());
         }
         let sql = format!(
-            r#"SELECT "push_subscriptions".* FROM "push_subscriptions" INNER JOIN "users" ON "users"."id" = "push_subscriptions"."user_id" INNER JOIN "memberships" ON "memberships"."user_id" = "users"."id" WHERE ("memberships"."connected_at" IS NULL OR "memberships"."connected_at" < ?) AND "memberships"."room_id" = ? AND "memberships"."user_id" != ? AND "memberships"."involvement" = 'mentions' AND "push_subscriptions"."user_id" IN ({})"#,
+            r#"SELECT "push_subscriptions".* FROM "push_subscriptions" INNER JOIN "users" ON "users"."id" = "push_subscriptions"."user_id" INNER JOIN "memberships" ON "memberships"."user_id" = "users"."id" WHERE ("memberships"."connected_at" IS NULL OR "memberships"."connected_at" < ?) AND "memberships"."room_id" = ? AND "memberships"."user_id" != ? AND "memberships"."involvement" = 'mentions' AND "push_subscriptions"."user_id" IN ({}) AND NOT EXISTS (SELECT 1 FROM "push_subscriptions" "shared" WHERE "shared"."endpoint" = "push_subscriptions"."endpoint" AND "shared"."user_id" != "push_subscriptions"."user_id")"#,
             placeholders(mentionee_ids.len())
         );
         let mut values: Vec<rusqlite::types::Value> =

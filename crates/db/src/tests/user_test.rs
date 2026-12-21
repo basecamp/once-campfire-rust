@@ -84,6 +84,28 @@ fn deactivating_a_user_deletes_push_subscriptions_searches_memberships_for_non_d
     assert_eq!(t.events(), vec![Event::DisconnectUser { user_id: david, reconnect: false }]);
 }
 
+/// Unlike Rails: a browser David shared with Jason goes for both, so Jason isn't handed it unasked.
+#[test]
+fn deactivating_a_user_removes_a_browser_they_shared_from_the_other_account_too() {
+    let t = TestDb::new();
+    let (david, jason) = (id("david"), id("jason"));
+    let shared = t.read(|c| PushSubscription::for_user(c, david))[0].endpoint.clone().unwrap();
+    let endpoint = shared.clone();
+    t.write(move |tx| {
+        tx.conn().execute(
+            "INSERT INTO push_subscriptions (user_id, endpoint, p256dh_key, auth_key, created_at, updated_at) VALUES (?, ?, 'k', 'a', '2024-01-01 00:00:00.000000', '2024-01-01 00:00:00.000000')",
+            rusqlite::params![jason, endpoint],
+        )?;
+        Ok(())
+    });
+    let jasons = t.read(|c| PushSubscription::for_user(c, jason)).len();
+    let mut user = user(&t, "david");
+    t.write(move |tx| user.deactivate(tx));
+    let left = t.read(|c| PushSubscription::for_user(c, jason));
+    assert_eq!(left.len(), jasons - 1);
+    assert!(left.iter().all(|s| s.endpoint.as_deref() != Some(shared.as_str())));
+}
+
 #[test]
 fn deactivating_a_user_deletes_their_sessions() {
     let t = TestDb::new();
