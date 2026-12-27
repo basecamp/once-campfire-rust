@@ -418,6 +418,12 @@ impl User {
             r#"DELETE FROM "memberships" WHERE ("memberships"."id") IN (SELECT "memberships"."id" FROM "memberships" INNER JOIN "rooms" AS "room" ON "room"."id" = "memberships"."room_id" WHERE "memberships"."user_id" = ? AND "room"."type" != ?)"#,
             params![self.id, "Rooms::Direct"],
         )?;
+        // Unlike Rails, a browser this user shared with another account (as Rails allowed) goes
+        // for both, so the other isn't handed it unasked (PushSubscription::shared_with_another_user).
+        conn.execute_cached(
+            r#"DELETE FROM "push_subscriptions" WHERE "push_subscriptions"."endpoint" IN (SELECT "mine"."endpoint" FROM "push_subscriptions" "mine" WHERE "mine"."user_id" = ?)"#,
+            [self.id],
+        )?;
         conn.execute_cached(r#"DELETE FROM "push_subscriptions" WHERE "push_subscriptions"."user_id" = ?"#, [self.id])?;
         conn.execute_cached(r#"DELETE FROM "searches" WHERE "searches"."user_id" = ?"#, [self.id])?;
         conn.execute_cached(r#"DELETE FROM "sessions" WHERE "sessions"."user_id" = ?"#, [self.id])?;

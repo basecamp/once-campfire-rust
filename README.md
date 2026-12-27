@@ -113,6 +113,45 @@ behavior changes and compatibility limits are listed below.
   failures and are deleted only on 404/410 or an invalid subscription P-256 key. Notification
   bodies are truncated with an ellipsis at 3 KB and titles at 256 bytes. `VAPID_SUBJECT` is configurable.
   Delivery timeouts are 10 seconds per connect/read and 30 seconds overall.
+  A push the service turns away for now (429, 5xx), or that couldn't reach it (lookup or connection
+  failure), is retried after about 5, 30 and 120 seconds, honouring a `Retry-After` (seconds or date)
+  up to 5 minutes; a longer delay drops that notification. Rails doesn't retry. A timeout or
+  broken connection after sending isn't retried, though a gateway 5xx can still mean a duplicate.
+  Before retrying, the server checks the device is still registered, the recipient can still
+  access the message and the message record hasn't changed. It refreshes the unread count.
+  If the read fails, it drops the retry. Up to 1,000 retries can wait without
+  holding a worker or a queue place. A `Retry-After` holds back other notifications to that push
+  resource too (up to 10,000 endpoints tracked). A delivery won't start another attempt after
+  10 minutes. A failed subscription is destroyed only if its row still has the same endpoint
+  and keys. Debug logs show how many subscriptions were eligible and the provider's status for
+  each accepted push; acceptance doesn't confirm display on the device.
+- **Push in the browser:** the service worker shows a notification for every push, falling back to a
+  plain one when it can't read or show the payload (browsers otherwise show a generic one, and
+  Safari revokes a site's subscriptions). It takes over at once (it has no caches), and a tapped
+  notification reuses an open window. On `pushsubscriptionchange` it swaps the new subscription in
+  for the old. The bell asks the server whether it has this browser's subscription before showing
+  room settings, on every visit and whenever the page becomes visible, and puts itself back if push
+  stopped working. A check times out after 10 seconds so the next visit can try again.
+  It swaps in a subscription the push service rotated or the browser dropped. The
+  server accepts a swap (`replacing`, else 409) only while the old endpoint is still the user's and
+  the new one isn't another user's, and keeps the row's id; so a removed device, or a browser
+  another account has since subscribed, needs a tap, and a tap subscribes afresh. A browser's
+  subscription belongs to one account: even a plain save returns 409 if another account has
+  that endpoint. The browser must subscribe with a fresh endpoint. An endpoint already shared
+  under Rails gets no message notifications and can't be verified or swapped. Removing it from
+  one account (from the device list, by signing out, or by deactivation) removes it from both.
+- **Push on sign-out:** pages and the service worker take turns through Web Locks. A save gives
+  up the lock and aborts after 20 seconds. Sign-out waits up to 30 seconds for the server's
+  answer and can be retried. All tabs remember an unanswered sign-out for up to a minute
+  to prevent a tap from subscribing mid-sign-out. A session cookie scoped to push subscriptions
+  pauses automatic rotations, including the worker's, until a tap successfully subscribes again.
+  The server ends the session before removing
+  the subscription and ignores saves from an ended session. The browser forgets the endpoint
+  (sending it for removal if the browser has no subscription left) and waits for a tap before
+  reconnecting. If browser cleanup stalls for 5 seconds, sign-out proceeds and ignores late
+  lookups. A subscription the worker swapped in before sign-out without the page learning its
+  endpoint can then remain registered until the browser drops it and the push service rejects
+  a delivery.
 - **Sessions:** a session starts, and is accepted on requests, uploads and Cable connections,
   only while its user is active.
 - **Cookies:** sessions are written only on change and deleted when empty; `last_room` only on

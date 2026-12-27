@@ -10,3 +10,8 @@
   layers: [server]
   reason: The custom-styles seed has the same deliberate JSON-escaped logo URL as pwa/manifest (README, "The web app manifest is valid JSON")
   owner: views
+
+- state: pwa/service_worker
+  layers: [server]
+  reason: The service worker shows a notification for every push, swaps in rotated subscriptions and reuses open windows (README, "Push")
+  owner: views

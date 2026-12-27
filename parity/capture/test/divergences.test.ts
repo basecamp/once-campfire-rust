@@ -45,3 +45,10 @@ test("masks only messages-index Last-Modified presence while preserving other he
   assert.notEqual(maskDeliberateNetworkDifferences(before), maskDeliberateNetworkDifferences(after.replace("sha256:123", "sha256:456")));
   assert.notEqual(maskDeliberateNetworkDifferences(before), maskDeliberateNetworkDifferences(after.replace(" etag", "")));
 });
+
+test("masks the bell's push subscription check, and only that", () => {
+  const check = "POST /users/me/push_subscriptions?verify=1 → 200\n  headers: cache-control content-type\n  body: sha256:abc\n"
+  assert.equal(maskDeliberateNetworkDifferences(rust + check), maskDeliberateNetworkDifferences(rust))
+  const save = check.replace("?verify=1", "")
+  assert.notEqual(maskDeliberateNetworkDifferences(rust + save), maskDeliberateNetworkDifferences(rust))
+})
