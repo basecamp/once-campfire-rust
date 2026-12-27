@@ -109,7 +109,7 @@ behavior changes and compatibility limits are listed below.
   still work, but HTTPS forms require a browser that sends the header (Safari 16.4 or newer).
 - **Jobs:** Redis and Resque are replaced by in-process queues with `JOB_CONCURRENCY` workers per
   job kind. Queued pushes and webhooks are lost on a crash; slow webhooks don't block pushes.
-- **Push:** invalid VAPID keys disable push at boot. Subscriptions survive TLS/configuration
+- **Push:** messages notify active users only. Invalid VAPID keys disable push at boot. Subscriptions survive TLS/configuration
   failures and are deleted only on 404/410 or an invalid subscription P-256 key. Notification
   bodies are truncated with an ellipsis at 3 KB and titles at 256 bytes. `VAPID_SUBJECT` is configurable.
   Delivery timeouts are 10 seconds per connect/read and 30 seconds overall.

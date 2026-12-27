@@ -3,7 +3,7 @@
 
 use super::*;
 use crate::models::push_subscription::{MAX_PAYLOAD_BODY_BYTES, PushSubscription};
-use crate::{Membership, Message, NewMessage, RichText};
+use crate::{Membership, Message, NewMessage, RichText, Tx, User};
 
 const WEB_PUSH_PUBLIC_TEST_IP: &str = "142.250.185.206";
 
@@ -22,6 +22,11 @@ impl RichText for Mentions {
 
 /// How many deliveries `Room::MessagePusher#push` would queue for a new message.
 fn deliveries(t: &TestDb, room: &str, body: &str, mentioned: &[i64]) -> usize {
+    pushed_user_ids(t, room, body, mentioned).len()
+}
+
+/// Whose subscriptions `Room::MessagePusher#push` would queue a new message for.
+fn pushed_user_ids(t: &TestDb, room: &str, body: &str, mentioned: &[i64]) -> Vec<i64> {
     let attributes = NewMessage {
         room_id: id(room),
         creator_id: id("david"),
@@ -33,7 +38,11 @@ fn deliveries(t: &TestDb, room: &str, body: &str, mentioned: &[i64]) -> usize {
     let now = t.now();
     let rich_text = Mentions(mentioned.to_vec());
     let (_, everything, mentions) = t.read(|c| PushSubscription::pushes_for(c, &rich_text, &message, now));
-    everything.len() + mentions.len()
+    everything.iter().chain(&mentions).map(|subscription| subscription.user_id).collect()
+}
+
+fn update_status(t: &TestDb, user: &'static str, change: fn(&mut User, &mut Tx<'_>) -> crate::Result<()>) {
+    t.write(move |tx| change(&mut User::find(tx.conn(), id(user))?, tx));
 }
 
 #[test]
@@ -63,6 +72,39 @@ fn does_not_notify_for_invisible_rooms() {
     let t = TestDb::new();
     t.write(|tx| Membership::find(tx.conn(), id("kevin_designers"))?.update_involvement(tx, crate::Involvement::Invisible));
     assert_eq!(deliveries(&t, "designers", "Hey @Kevin", &[id("kevin")]), 2);
+}
+
+#[test]
+fn notifies_active_users_only() {
+    let t = TestDb::new();
+    let kevin = id("kevin");
+    let everything = |t: &TestDb| {
+        t.write(|tx| Membership::find(tx.conn(), id("kevin_designers"))?.update_involvement(tx, crate::Involvement::Everything))
+    };
+    let pushed = |t: &TestDb| {
+        [pushed_user_ids(t, "designers", "Hey @Kevin", &[kevin]), pushed_user_ids(t, "david_and_kevin", "Just between us", &[])]
+            .map(|users| users.contains(&kevin))
+    };
+    assert_eq!(pushed(&t), [true, true]);
+
+    update_status(&t, "kevin", User::ban);
+    assert_eq!(pushed(&t), [false, false]);
+    everything(&t);
+    assert_eq!(pushed(&t), [false, false]);
+
+    // The subscriptions are still there once the ban is lifted.
+    update_status(&t, "kevin", User::unban);
+    assert_eq!(pushed(&t), [true, true]);
+}
+
+#[test]
+fn does_not_notify_a_deactivated_user_whose_subscription_was_saved_late() {
+    let t = TestDb::new();
+    update_status(&t, "kevin", User::deactivate);
+    let mut late = build("https://fcm.googleapis.com/fcm/send/late");
+    late.user_id = id("kevin");
+    t.write(move |tx| PushSubscription::create(tx, &late, &public));
+    assert!(!pushed_user_ids(&t, "david_and_kevin", "Just between us", &[]).contains(&id("kevin")));
 }
 
 #[test]
