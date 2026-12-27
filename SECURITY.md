@@ -1,19 +1,16 @@
 # Security
 
-Report vulnerabilities through our [HackerOne program](https://hackerone.com/basecamp) or at
-https://github.com/basecamp/once-campfire-rust/security. Note that Campfire is in scope for our
-security program, but is not bounty eligible.
+We only accept security reports for the [Ruby version of Campfire](https://github.com/basecamp/once-campfire),
+not for this one.
+
+If a vulnerability also affects the Ruby version, please
+[report it there](https://github.com/basecamp/once-campfire/blob/main/SECURITY.md).
 
 ## Trust model
 
 Campfire is self-hosted and single-tenant, so the administrator is the server operator,
 with shell, network, and database access already. Anything requiring the administrator
 role grants nothing they do not already have, and is not a vulnerability.
-
-We do want reports of anything a **non-administrator** can reach, and of any credential or
-network path held by the Campfire process but not by the operator's own shell. That includes
-anything that lets a member exhaust the server (CPU, memory, disk, connections) out of
-proportion to what they send.
 
 ## Intentional behavior
 
