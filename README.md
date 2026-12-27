@@ -113,6 +113,7 @@ behavior changes and compatibility limits are listed below.
   failures and are deleted only on 404/410 or an invalid subscription P-256 key. Notification
   bodies are truncated with an ellipsis at 3 KB and titles at 256 bytes. `VAPID_SUBJECT` is configurable.
   Delivery timeouts are 10 seconds per connect/read and 30 seconds overall.
+- **Replies:** the quoted copy of a message shows a mention as its plain text.
 - **Sessions:** a session starts, and is accepted on requests, uploads and Cable connections,
   only while its user is active.
 - **Cookies:** sessions are written only on change and deleted when empty; `last_room` only on
