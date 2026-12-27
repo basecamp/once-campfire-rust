@@ -16,7 +16,7 @@ const VOID = new Set(["area", "base", "br", "col", "embed", "hr", "img", "input"
 
 export function normalizeDocument(html: string, options: NormalizeOptions = {}): string {
   const lines: string[] = []
-  walk(parse(closeReferenceTransferForm(html)), 0, lines, options, false)
+  walk(nameMessagesByRecord(parse(closeReferenceTransferForm(html))), 0, lines, options, false)
   return lines.join("\n") + "\n"
 }
 
@@ -39,8 +39,41 @@ export function closeReferenceTransferForm(html: string): string {
 
 export function normalizeFragment(html: string, options: NormalizeOptions = {}): string {
   const lines: string[] = []
-  walk(parseFragment(html), 0, lines, options, false)
+  walk(nameMessagesByRecord(parseFragment(html)), 0, lines, options, false)
   return lines.join("\n") + "\n"
+}
+
+// Message elements: the Rust app names them after the message's id, the frozen Rails app after its
+// client_message_id (README, Known differences). Every message carries its id in data-message-id,
+// so the ids are renamed to it on both sides, and the attributes only the Rust app adds are left
+// out. A stream action that only has a message's target doesn't say which record it is.
+const MESSAGE_ID_ATTRS = new Set(["id", "target", "data-turbo-frame"])
+
+function nameMessagesByRecord(root: any): any {
+  const elements: any[] = []
+  const collect = (node: any) => {
+    if (node.attrs) elements.push(node)
+    for (const child of (node.content ?? node).childNodes ?? []) collect(child)
+  }
+  collect(root)
+
+  const records = new Map<string, string>()
+  for (const element of elements) {
+    const id = attrValue(element, "id")
+    const record = attrValue(element, "data-message-id")
+    if (record && id?.startsWith("message_")) records.set(id, `message_${record}`)
+  }
+  for (const element of elements) {
+    element.attrs = element.attrs.filter((a: any) => a.name !== "data-client-message-id" && a.name !== "data-pending-message")
+    for (const attr of element.attrs) {
+      if (!MESSAGE_ID_ATTRS.has(attr.name)) continue
+      const [ , prefix, name ] = /^((?:[a-z]+_)*?)(message_(?!rooms_).+)$/s.exec(attr.value) ?? []
+      if (!name) continue
+      const record = records.get(name) ?? (element.tagName === "turbo-stream" ? "message_«message»" : undefined)
+      if (record) attr.value = prefix + record
+    }
+  }
+  return root
 }
 
 function walk(node: any, depth: number, out: string[], options: NormalizeOptions, raw: boolean) {

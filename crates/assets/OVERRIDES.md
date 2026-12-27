@@ -12,3 +12,4 @@ path.
 | `lib/autocomplete/base_autocomplete_handler.js` | Asks for JSON (`Accept: application/json`). The reference passes `{ as: "json" }`, a `@rails/request.js` option, to plain `fetch`, gets HTML and never shows the new-ping suggestions |
 | `install-edge.svg` | New: a copy of `external/install-edge.svg` where `pwa/_install_instructions` looks for it. Rails can't find it, so Edge gets a 500 on profile and room pages |
 | `controllers/reply_controller.js` | A mention in the quoted message is replaced by a text node, as in the current Rails app |
+| `controllers/messages_controller.js` | A posted message takes the place of the pending one the composer showed by the client message id they share, since message element ids come from the record's id |

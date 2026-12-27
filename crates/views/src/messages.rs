@@ -12,6 +12,7 @@ use serde::Deserialize;
 
 use crate::ViewContext;
 use crate::fragment_cache;
+use crate::helpers::dom_id;
 use support::{RubyNumber, epoch_ms, iso8601};
 
 /// What the message views show of a user: `avatar_tag` and the author heading.
@@ -59,11 +60,17 @@ pub fn room_dom_id(kind: RoomKind, id: i64, prefix: &str) -> String {
     if prefix.is_empty() { format!("{}_{id}", kind.param_key()) } else { format!("{prefix}_{}_{id}", kind.param_key()) }
 }
 
+/// `dom_id(message)` / `dom_id(message, prefix)`.
+pub fn message_dom_id(id: i64, prefix: &str) -> String {
+    dom_id("message", id, Some(prefix).filter(|prefix| !prefix.is_empty()))
+}
+
 /// A message as `messages/_message` renders it.
 #[derive(Clone, Debug, Deserialize, PartialEq)]
 pub struct MessageView {
     pub id: i64,
-    /// `Message#to_key`, so every `dom_id(message)` uses it.
+    /// What the browser that posted the message called it: the page matches it with the pending
+    /// message it shows meanwhile. Element ids come from `id`.
     pub client_message_id: String,
     pub room_id: i64,
     /// `room_display_name(message.room, for_user: nil)`; see [`crate::rooms::room_display_name`].
@@ -157,7 +164,7 @@ pub struct BoostView {
 /// and build a [`MessageView`] only on a miss.
 #[derive(Clone, Debug, PartialEq)]
 pub enum MessageItem {
-    Fragment { client_message_id: String, room_id: i64, html: fragment_cache::Fragment },
+    Fragment { id: i64, room_id: i64, html: fragment_cache::Fragment },
     View(Box<MessageView>),
 }
 
@@ -165,8 +172,7 @@ impl MessageItem {
     /// `dom_id(message)` / `dom_id(message, prefix)`.
     pub fn dom_id(&self, prefix: &str) -> String {
         match self {
-            MessageItem::Fragment { client_message_id, .. } if prefix.is_empty() => format!("message_{client_message_id}"),
-            MessageItem::Fragment { client_message_id, .. } => format!("{prefix}_message_{client_message_id}"),
+            MessageItem::Fragment { id, .. } => message_dom_id(*id, prefix),
             MessageItem::View(message) => message.dom_id(prefix),
         }
     }
@@ -207,11 +213,7 @@ pub const REACTIONS: [(&str, &str); 8] = [
 impl MessageView {
     /// `dom_id(message)` / `dom_id(message, prefix)`.
     pub fn dom_id(&self, prefix: &str) -> String {
-        if prefix.is_empty() {
-            format!("message_{}", self.client_message_id)
-        } else {
-            format!("{prefix}_message_{}", self.client_message_id)
-        }
+        message_dom_id(self.id, prefix)
     }
 
     pub fn is_unrenderable(&self) -> bool {

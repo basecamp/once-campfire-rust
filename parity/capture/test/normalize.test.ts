@@ -80,3 +80,16 @@ test("compares a message's copy link by its path", () => {
   const invite = normalizeDocument(`<button title="Copy" data-copy-to-clipboard-content-value="http://a.test/join/x"></button>`)
   assert.match(invite, /content-value="http:\/\/a.test\/join\/x"/)
 })
+
+test("compares message elements by the message's record id", () => {
+  const message = (name: string, extra = "") => `<div id="message_${name}" data-message-id="42"${extra}>
+    <turbo-frame id="edit_message_${name}"><a data-turbo-frame="boosting_message_${name}">Boost</a></turbo-frame></div>`
+  const rails = message("0a1b-uuid")
+  const rust = message("42", ' data-client-message-id="0a1b-uuid"')
+  assert.equal(normalizeDocument(rails), normalizeDocument(rust))
+  assert.notEqual(normalizeDocument(rails), normalizeDocument(rust.replace("edit_message_42", "edit_message_43")))
+
+  const remove = (target: string) => `<turbo-stream action="remove" target="${target}"></turbo-stream>`
+  assert.equal(normalizeDocument(remove("message_0a1b-uuid")), normalizeDocument(remove("message_42")))
+  assert.notEqual(normalizeDocument(remove("messages_rooms_open_1")), normalizeDocument(remove("messages_rooms_open_2")))
+})

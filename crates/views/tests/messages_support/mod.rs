@@ -90,12 +90,22 @@ impl Golden {
         render(&ctx)
     }
 
+    /// The reference's token stream, with the deliberate differences (README) applied.
+    fn expected(&self) -> Vec<String> {
+        let mut messages = Vec::new();
+        collect_messages(&self.json["input"], &mut messages);
+        without_forgery_tokens(serde_json::from_value(self.json["expected"].clone()).unwrap())
+            .into_iter()
+            .map(|token| with_record_ids(token, &messages))
+            .collect()
+    }
+
     /// Asserts DOM parity. Pages compare the regions the page fills (title, the head block,
     /// nav, main content, footer, sidebar); fragments compare everything.
     /// Asserts DOM parity for a template rendered without a layout against a reference page:
     /// the page's main content (or a frame layout's body) is compared with the whole render.
     pub fn assert_content(&self, actual_html: &str) {
-        let expected = without_forgery_tokens(serde_json::from_value(self.json["expected"].clone()).unwrap());
+        let expected = self.expected();
         let expected = if self.kind == "page" {
             let regions = regions_named(&expected, &["main"]);
             regions.into_iter().next().map(|(_, tokens)| tokens).unwrap_or_default()
@@ -106,7 +116,7 @@ impl Golden {
     }
 
     pub fn assert_dom(&self, actual_html: &str) {
-        let expected = without_forgery_tokens(serde_json::from_value(self.json["expected"].clone()).unwrap());
+        let expected = self.expected();
         let actual = tokens(actual_html);
         if self.kind == "page" {
             let regions = regions(&expected);
@@ -149,6 +159,37 @@ fn with_relative_copy_link(token: String) -> String {
     let path = &url[url.find("://").unwrap() + 3..];
     let path = &path[path.find('/').unwrap()..];
     format!("{}data-copy-to-clipboard-url-value=\"{path}\"{}", &token[..start], &token[value_end + 1..])
+}
+
+/// The `(id, client_message_id)` of every message in a golden's input.
+fn collect_messages(input: &Value, messages: &mut Vec<(i64, String)>) {
+    match input {
+        Value::Object(fields) => {
+            if let (Some(id), Some(client_message_id)) = (fields.get("id"), fields.get("client_message_id")) {
+                messages.push((id.as_i64().unwrap(), client_message_id.as_str().unwrap().to_string()));
+            }
+            fields.values().for_each(|value| collect_messages(value, messages));
+        }
+        Value::Array(values) => values.iter().for_each(|value| collect_messages(value, messages)),
+        _ => {}
+    }
+}
+
+/// Message elements are named after the message's id, where the reference uses its
+/// `client_message_id`, which a message and the composer's pending one carry in
+/// `data-client-message-id` (README, Known differences).
+fn with_record_ids(token: String, messages: &[(i64, String)]) -> String {
+    const PENDING: &str = r#"data-format-message-target="message""#;
+    if token.contains(PENDING) {
+        return token.replace(PENDING, &format!(r#"{PENDING} data-pending-message="true" data-client-message-id="$clientMessageId$""#));
+    }
+    messages.iter().fold(token, |token, (id, client_message_id)| {
+        let client_message_id = client_message_id.replace('&', "&amp;").replace('"', "&quot;").replace('<', "&lt;");
+        let record = format!(r#"data-message-id="{id}""#);
+        token
+            .replace(&format!(r#"message_{client_message_id}""#), &format!(r#"message_{id}""#))
+            .replace(&record, &format!(r#"{record} data-client-message-id="{client_message_id}""#))
+    })
 }
 
 fn assert_same(label: &str, expected: &[String], actual: &[String]) {

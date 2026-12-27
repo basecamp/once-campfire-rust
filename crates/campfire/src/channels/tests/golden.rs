@@ -381,9 +381,27 @@ async fn record_reference() {
     std::fs::write(repo_root().join(GOLDEN), serde_json::to_string_pretty(&recording).unwrap() + "\n").unwrap();
 }
 
+/// The recorded frames name a message's elements after its `client_message_id`, ours after its id
+/// (README, Known differences).
+fn name_messages_by_record(golden: &mut Recording) {
+    let names: Vec<(String, String)> = golden.fixtures.rows["messages"]
+        .iter()
+        .map(|row| {
+            let client_message_id = row["client_message_id"].as_str().unwrap();
+            (format!(r#"message_{client_message_id}\""#), format!(r#"message_{}\""#, row["id"]))
+        })
+        .collect();
+    for frame in golden.steps.iter_mut().flat_map(|exchange| exchange.frames.values_mut()).flatten() {
+        for (reference, ours) in &names {
+            *frame = frame.replace(reference, ours);
+        }
+    }
+}
+
 #[tokio::test]
 async fn replays_reference_frames() {
-    let golden: Recording = serde_json::from_str(&std::fs::read_to_string(repo_root().join(GOLDEN)).unwrap()).unwrap();
+    let mut golden: Recording = serde_json::from_str(&std::fs::read_to_string(repo_root().join(GOLDEN)).unwrap()).unwrap();
+    name_messages_by_record(&mut golden);
     let dir = tempfile::tempdir().unwrap();
     let target = start_rust(&golden.fixtures, dir.path()).await;
     let actual = sorted(&run_script(&target, Some(&golden.steps)).await);
