@@ -115,6 +115,7 @@ pub fn with_context<R>(name: &str, request: Request, f: impl FnOnce(&ViewContext
         base_url,
         referrer: str_of(&case["referrer"]),
         last_room_visited_id: current.and_then(|user| user["original_room_id"].as_i64()),
+        session_marker: None,
         app_version: facts["app_version"].as_str().unwrap().to_string(),
     };
     f(&ctx)

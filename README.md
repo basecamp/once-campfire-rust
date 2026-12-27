@@ -109,10 +109,11 @@ behavior changes and compatibility limits are listed below.
   still work, but HTTPS forms require a browser that sends the header (Safari 16.4 or newer).
 - **Jobs:** Redis and Resque are replaced by in-process queues with `JOB_CONCURRENCY` workers per
   job kind. Queued pushes and webhooks are lost on a crash; slow webhooks don't block pushes.
-- **Push:** messages notify active users only. Invalid VAPID keys disable push at boot. Subscriptions survive TLS/configuration
-  failures and are deleted only on 404/410 or an invalid subscription P-256 key. Notification
-  bodies are truncated with an ellipsis at 3 KB and titles at 256 bytes. `VAPID_SUBJECT` is configurable.
-  Delivery timeouts are 10 seconds per connect/read and 30 seconds overall.
+- **Push:** messages notify active users only. Invalid VAPID keys disable push at boot.
+  Subscriptions survive TLS/configuration failures and are deleted only on 404/410 or an invalid
+  subscription P-256 key. Notification bodies are truncated with an ellipsis at 3 KB and titles at
+  256 bytes. `VAPID_SUBJECT` is configurable. Delivery timeouts are 10 seconds per connect/read and
+  30 seconds overall.
 - **Replies:** the quoted copy of a message shows a mention as its plain text.
 - **Message elements:** ids such as `message_1` come from the message's record id rather than its
   `client_message_id`, which is in `data-client-message-id`.
@@ -161,7 +162,9 @@ behavior changes and compatibility limits are listed below.
   `HTTP_IDLE_TIMEOUT` and `HTTP_READ_TIMEOUT` until request headers arrive (30 seconds with defaults,
   60 with image settings); HTTP/2 uses the idle timeout. Response header lines containing DEL are omitted.
 - **Passwords:** bcrypt runs outside database connections/transactions. Unknown emails still
-  perform one bcrypt check.
+  perform one bcrypt check. Changing a password takes the current one, limited like signing in. It
+  ends the user's sessions and sign-in links and removes their push subscriptions; the changing
+  browser gets a new session, and browsers post their subscription again once per session.
 - **JSON:** floats use the shortest equivalent digits. The web app manifest properly JSON-escapes
   account names and URLs.
 - **Search:** words are literal full-text terms, including `NOT`, `AND`, `OR` and `NEAR`.

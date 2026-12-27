@@ -47,6 +47,7 @@ export function normalizeFragment(html: string, options: NormalizeOptions = {}):
 // client_message_id (README, Known differences). Every message carries its id in data-message-id,
 // so the ids are renamed to it on both sides, and the attributes only the Rust app adds are left
 // out. A stream action that only has a message's target doesn't say which record it is.
+const RUST_ONLY_ATTRS = new Set(["data-client-message-id", "data-pending-message"])
 const MESSAGE_ID_ATTRS = new Set(["id", "target", "data-turbo-frame"])
 
 function nameMessagesByRecord(root: any): any {
@@ -64,7 +65,7 @@ function nameMessagesByRecord(root: any): any {
     if (record && id?.startsWith("message_")) records.set(id, `message_${record}`)
   }
   for (const element of elements) {
-    element.attrs = element.attrs.filter((a: any) => a.name !== "data-client-message-id" && a.name !== "data-pending-message")
+    element.attrs = element.attrs.filter((a: any) => !RUST_ONLY_ATTRS.has(a.name))
     for (const attr of element.attrs) {
       if (!MESSAGE_ID_ATTRS.has(attr.name)) continue
       const [ , prefix, name ] = /^((?:[a-z]+_)*?)(message_(?!rooms_).+)$/s.exec(attr.value) ?? []
@@ -102,7 +103,7 @@ function walk(node: any, depth: number, out: string[], options: NormalizeOptions
     }
   }
   const tag = node.tagName as string
-  if (isForgeryToken(tag, node.attrs)) return
+  if (isForgeryToken(tag, node.attrs) || isPushSubscriptionSync(tag, node.attrs)) return
   const attrs = node.attrs
     .map((a: any) => relativeCopyLink(node.attrs, a))
     .sort((a: any, b: any) => a.name.localeCompare(b.name))
@@ -134,7 +135,9 @@ function collapse(text: string): string {
 
 function normalizeJson(text: string): string {
   try {
-    return JSON.stringify(JSON.parse(text))
+    const json = JSON.parse(text)
+    if (json?.imports) delete json.imports["controllers/push_subscription_sync_controller"]
+    return JSON.stringify(json)
   } catch {
     return collapse(text)
   }
@@ -147,6 +150,14 @@ function normalizeJson(text: string): string {
 function isForgeryToken(tag: string, attrs: any[]): boolean {
   const name = attrs.find((a: any) => a.name === "name")?.value
   return (tag === "input" && name === "authenticity_token") || (tag === "meta" && (name === "csrf-token" || name === "csrf-param"))
+}
+
+// The layout's element that posts the browser's push subscription again once per session, and its
+// script, which the frozen Rails app doesn't have (README, Known differences).
+function isPushSubscriptionSync(tag: string, attrs: any[]): boolean {
+  const attr = (name: string) => attrs.find((a: any) => a.name === name)?.value
+  return attr("data-controller") === "push-subscription-sync" ||
+    (tag === "link" && attr("rel") === "modulepreload" && /\/push_subscription_sync_controller-/.test(attr("href") ?? ""))
 }
 
 // A message's "Copy link" button: Rails puts the absolute URL, built from the request's host, in

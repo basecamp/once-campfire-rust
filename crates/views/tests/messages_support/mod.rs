@@ -85,6 +85,7 @@ impl Golden {
             request_url: String::new(),
             referrer: None,
             last_room_visited_id: context["last_room_visited_id"].as_i64(),
+            session_marker: None,
             app_version: "0".to_string(),
         };
         render(&ctx)

@@ -128,7 +128,13 @@ fn stylesheet_link_tag_all_matches_the_reference() {
 
 #[test]
 fn javascript_importmap_tags_match_the_reference() {
-    assert_eq!(as_reference(campfire_assets::javascript_importmap_tags()), fixture("javascript_importmap_tags.html"));
+    // A script of our own is pinned and preloaded with the rest of its directory.
+    let own: Vec<String> = added().iter().filter(|l| l.ends_with(".js")).map(|l| campfire_assets::asset_path(l)).collect();
+    assert!(!own.is_empty());
+    let tags = as_reference(campfire_assets::javascript_importmap_tags());
+    let (own_lines, lines): (Vec<&str>, Vec<&str>) = tags.split('\n').partition(|line| own.iter().any(|path| line.contains(path)));
+    assert_eq!(own_lines.len(), 2 * own.len());
+    assert_eq!(lines.join("\n"), fixture("javascript_importmap_tags.html"));
 }
 
 #[test]

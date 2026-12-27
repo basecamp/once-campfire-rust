@@ -85,7 +85,7 @@ pub async fn show(c: &mut Ctx) -> Result {
     let user = find_user(c, "id").await?;
     c.respond_to(&[&format::HTML])?;
     let secrets = c.app().secrets.clone();
-    let transfer_id = presenters::accounts::transfer_id(&secrets, user.id, c.now());
+    let transfer_id = presenters::accounts::transfer_id(&secrets, &user, c.now());
     let user = presenters::user_summary(&secrets, &user);
     view_context::page_or_frame(
         c,

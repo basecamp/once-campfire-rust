@@ -307,8 +307,20 @@ fn users_profiles_show() {
             .render()
             .unwrap()
         });
-        assert_parity(name, "html", html);
+        assert_parity(name, "html", without_current_password(html));
     }
+}
+
+/// Leaves out the profile form's current password field, which the reference doesn't have
+/// (README, Known differences).
+fn without_current_password(mut html: String) -> String {
+    let field = html.find(r#"name="user[password_challenge]""#).expect("a current password field");
+    assert!(html[field..].contains(r#"name="user[password]""#), "before the new one");
+    let start = html[..field].rfind(r#"<div class="flex align-center gap">"#).unwrap();
+    let end = field + html[field..].find("</div>").unwrap() + "</div>".len();
+    let removed: String = html.drain(start..end).collect();
+    assert!(removed.contains(r#"autocomplete="current-password""#) && removed.contains("Enter your current password"), "{removed}");
+    html
 }
 
 #[test]

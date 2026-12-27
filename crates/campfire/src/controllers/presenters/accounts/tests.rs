@@ -343,6 +343,87 @@ async fn transfers_sign_in_on_another_device() {
     assert_eq!(stranger.form("put", bogus, &[]).await.status, StatusCode::BAD_REQUEST);
 }
 
+async fn transfer_path(browser: &mut Browser<'_>, page: &str) -> String {
+    let html = browser.get(page).await.text();
+    let at = html.find("/session/transfers/").expect("transfer link");
+    html[at..].split('"').next().unwrap().to_string()
+}
+
+#[tokio::test]
+async fn changing_the_password_signs_out_everywhere_else() {
+    let Some(test) = boot_seed("default").await else { return };
+    let email = test.label("emails.kevin");
+    let mut browser = test.browser("198.51.100.30");
+    let mut other = test.browser("198.51.100.31");
+    let mut admin = test.browser("198.51.100.32");
+    browser.sign_in(&email).await;
+    other.sign_in(&email).await;
+    admin.sign_in(&test.label("emails.david")).await;
+    let link = transfer_path(&mut admin, &format!("/users/{}", test.label("users.kevin"))).await;
+
+    browser.get("/users/me/profile").await.assert_form("/users/me/profile");
+    let change =
+        |current: &'static str| [("user[password_challenge]", current), ("user[password]", "a new password"), ("user[name]", "Kev")];
+    for (current, alert) in [("", "Enter your current password to change it."), ("wrong", "That isn&#39;t your current password.")] {
+        let reply = browser.form("patch", "/users/me/profile", &change(current)).await;
+        assert_redirect(&reply, "http://campfire.test/users/me/profile");
+        let profile = browser.get("/users/me/profile").await.text();
+        assert!(profile.contains(alert), "{profile}");
+        assert!(!profile.contains(r#"value="Kev""#), "nothing is saved");
+    }
+    assert_eq!(other.get("/users/me/profile").await.status, StatusCode::OK);
+
+    let session = |html: &str| html.split_once("push-subscription-sync-session-value=\"").unwrap().1.split('"').next().unwrap().to_string();
+    let named = session(&browser.get("/users/me/profile").await.text());
+    assert_eq!(session(&browser.get("/users/me/profile").await.text()), named);
+    let before = browser.cookies.clone();
+    let reply = browser.form("patch", "/users/me/profile", &change(PASSWORD)).await;
+    assert_redirect(&reply, "http://campfire.test/users/me/profile");
+    let profile = browser.get("/users/me/profile").await;
+    assert_eq!(profile.status, StatusCode::OK);
+    assert!(profile.text().contains(r#"value="Kev""#));
+    assert_ne!(session(&profile.text()), named);
+
+    // The other browser, this one's previous session and earlier sign-in links are signed out.
+    assert_redirect(&other.get("/users/me/profile").await, "http://campfire.test/session/new");
+    let mut previous = test.browser("198.51.100.33");
+    previous.cookies = before;
+    assert_redirect(&previous.get("/users/me/profile").await, "http://campfire.test/session/new");
+    let mut phone = test.browser("198.51.100.34");
+    phone.get(&link).await.assert_form(&link);
+    assert_eq!(phone.form("put", &link, &[]).await.status, StatusCode::BAD_REQUEST);
+
+    // A link made since works, and so does the new password only.
+    let link = transfer_path(&mut admin, &format!("/users/{}", test.label("users.kevin"))).await;
+    assert_redirect(&phone.form("put", &link, &[]).await, "http://campfire.test/");
+    let mut again = test.browser("198.51.100.35");
+    again.get("/session/new").await.assert_form("/session");
+    let old = again.form("post", "/session", &[("email_address", &email), ("password", PASSWORD)]).await;
+    assert_eq!(old.status, StatusCode::UNAUTHORIZED);
+    let new = again.form("post", "/session", &[("email_address", &email), ("password", "a new password")]).await;
+    assert_eq!(new.status, StatusCode::FOUND);
+}
+
+#[tokio::test]
+async fn limits_attempts_at_the_current_password() {
+    let Some(test) = boot_seed("default").await else { return };
+    let mut browser = test.browser("198.51.100.36");
+    browser.sign_in(&test.label("emails.kevin")).await;
+    browser.get("/users/me/profile").await.assert_form("/users/me/profile");
+    for attempt in 1..=11 {
+        // The eleventh has the right one.
+        let current = if attempt <= 10 { "wrong" } else { PASSWORD };
+        let fields = [("user[password_challenge]", current), ("user[password]", "a new password")];
+        assert_redirect(&browser.form("patch", "/users/me/profile", &fields).await, "http://campfire.test/users/me/profile");
+        let alert = if attempt <= 10 { "That isn&#39;t your current password." } else { "Too many attempts. Try again in a few minutes." };
+        let profile = browser.get("/users/me/profile").await.text();
+        assert!(profile.contains(alert), "attempt {attempt}: {profile}");
+    }
+    // Other changes don't need it.
+    browser.form("patch", "/users/me/profile", &[("user[name]", "Kev")]).await;
+    assert!(browser.get("/users/me/profile").await.text().contains(r#"value="Kev""#));
+}
+
 // --- Joining and first run -------------------------------------------------------------------------
 
 #[tokio::test]
@@ -541,7 +622,9 @@ async fn a_ban_from_a_private_address_is_unprocessable() {
     let Some(test) = boot_seed("default").await else { return };
     let jz: i64 = test.label("users.jz").parse().unwrap();
     let db = &test.booted.app.db;
-    db.write(move |tx| campfire_db::Session::start(tx, jz, None, Some("192.168.1.20")).map(|_| ())).await.unwrap();
+    db.write(move |tx| campfire_db::Session::start(tx, &campfire_db::User::find(tx.conn(), jz)?, None, Some("192.168.1.20")).map(|_| ()))
+        .await
+        .unwrap();
 
     let mut admin = test.browser("198.51.100.18");
     admin.sign_in(&test.label("emails.david")).await;

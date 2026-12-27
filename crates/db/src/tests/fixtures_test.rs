@@ -146,7 +146,7 @@ fn export_database_for_rails() {
                 ..Default::default()
             },
         )?;
-        crate::Session::start(tx, user.id, Some("ua"), Some("8.8.8.8"))?;
+        crate::Session::start(tx, &user, Some("ua"), Some("8.8.8.8"))?;
         crate::Search::record(tx, user.id, "hovercraft")?;
         Room::create_for(tx, RoomType::Closed, Some("Rust Room"), user.id, &[user.id, id("david")])?;
         let mut account = crate::Account::first(tx.conn())?.unwrap();

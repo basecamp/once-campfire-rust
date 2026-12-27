@@ -134,6 +134,7 @@ impl DetachedRenderer {
             request_url: format!("{base_url}/"),
             referrer: None,
             last_room_visited_id: None,
+            session_marker: None,
             app_version: app.config.app_version.clone(),
         };
         // Renders outside a request (broadcasts from jobs) share the fragment cache too.

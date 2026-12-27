@@ -19,6 +19,7 @@ pub mod message_encryptor;
 pub mod message_verifier;
 pub mod password;
 pub mod signed_id;
+pub mod token_for;
 pub mod turbo;
 
 mod marshal;

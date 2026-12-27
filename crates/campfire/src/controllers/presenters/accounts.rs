@@ -17,21 +17,33 @@ use campfire_views::users::{
 };
 use rails_compat::Secrets;
 use rails_compat::global_id::{self, GlobalId};
+use rails_compat::token_for::TokenDefinition;
 use rusqlite::{OptionalExtension, params};
+use serde_json::json;
 
 use super::{attachments, epoch_string, to_fs_number, user_summary};
 
 /// `User::Transferable::TRANSFER_LINK_EXPIRY_DURATION`
 pub const TRANSFER_LINK_EXPIRY: jiff::SignedDuration = jiff::SignedDuration::from_hours(4);
 
-/// `user.transfer_id`: `signed_id(purpose: :transfer, expires_in: 4.hours)`.
-pub fn transfer_id(secrets: &Secrets, user_id: i64, now: jiff::Timestamp) -> String {
-    rails_compat::signed_id::generate(secrets, "User", user_id, Some("transfer"), Some(now + TRANSFER_LINK_EXPIRY))
+/// `generates_token_for :transfer, expires_in: 4.hours do password_salt&.last(10) end`: bound to
+/// the password, so a link stops working once it changes.
+const TRANSFER: TokenDefinition = TokenDefinition { model_name: "User", purpose: "transfer", expires_in: TRANSFER_LINK_EXPIRY };
+
+/// `user.transfer_id`: `generate_token_for(:transfer)`.
+pub fn transfer_id(secrets: &Secrets, user: &User, now: jiff::Timestamp) -> String {
+    TRANSFER.generate(secrets, user.id, &json!(user.password_salt_suffix()), now)
 }
 
-/// `User.find_by_transfer_id(id)`: the user id, if the signature and expiry check out.
-pub fn user_id_from_transfer_id(secrets: &Secrets, transfer_id: &str, now: jiff::Timestamp) -> Option<i64> {
-    rails_compat::signed_id::verify(secrets, "User", transfer_id, Some("transfer"), now)
+/// `User.active.find_by_transfer_id(id)`
+pub fn active_user_by_transfer_id(
+    conn: &Connection,
+    secrets: &Secrets,
+    transfer_id: &str,
+    now: jiff::Timestamp,
+) -> campfire_db::Result<Option<User>> {
+    let Some((id, salt)) = TRANSFER.verify(secrets, transfer_id, now) else { return Ok(None) };
+    Ok(User::find_by_id(conn, id)?.filter(|user| user.is_active() && salt == json!(user.password_salt_suffix())))
 }
 
 /// `User.from_avatar_token(sid)`'s verification half (`find_signed!(sid, purpose: :avatar)`).

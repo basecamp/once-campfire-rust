@@ -54,6 +54,8 @@
 
     {% include "layouts/_lightbox.html" %}
 
+{% if let Some(session) = ctx.session_marker.as_deref() %}    <div hidden data-controller="push-subscription-sync" data-push-subscription-sync-url-value="{{ h::routes::user_push_subscriptions() }}" data-push-subscription-sync-session-value="{{ session }}"></div>
+{% endif %}
     <a href="https://once.com" id="app-logo" target="_blank" aria-label="Once software from 37signals home page">
       {{ h::image_tag(ctx, "campfire-icon.png", h::attrs().alt("Campfire logo").attr("width", 256).attr("height", 216)) }}
     </a>

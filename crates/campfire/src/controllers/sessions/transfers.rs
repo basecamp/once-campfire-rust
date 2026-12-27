@@ -1,7 +1,6 @@
 //! `Sessions::TransfersController` (reference/app/controllers/sessions/transfers_controller.rb):
 //! sign in on another device with a user's transfer link.
 
-use campfire_db::User;
 use campfire_kit::{Ctx, Result, StatusCode, format};
 use campfire_views::sessions;
 
@@ -22,12 +21,8 @@ pub async fn show(c: &mut Ctx) -> Result {
 pub async fn update(c: &mut Ctx) -> Result {
     concerns::before_actions(c, Before::default().allow_unauthenticated_access()).await?;
     let transfer_id = c.param_str("id").unwrap_or_default().to_string();
-    let user_id = presenters::accounts::user_id_from_transfer_id(&c.app().secrets, &transfer_id, c.now());
-    // `User.active.find_by_transfer_id(params[:id])`
-    let user = match user_id {
-        Some(id) => c.app().read(move |conn| Ok(User::find_by_id(conn, id)?.filter(User::is_active))).await?,
-        None => None,
-    };
+    let (secrets, now) = (c.app().secrets.clone(), c.now());
+    let user = c.app().read(move |conn| presenters::accounts::active_user_by_transfer_id(conn, &secrets, &transfer_id, now)).await?;
     let session = match user {
         Some(user) => concerns::start_new_session_for(c, user).await?,
         None => None,

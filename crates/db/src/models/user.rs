@@ -345,7 +345,7 @@ impl User {
     // Updating
 
     /// `user.update(attributes)`: writes only what changed, and nothing at all (not even
-    /// `updated_at`) when nothing did.
+    /// `updated_at`) when nothing did. A new password signs the user out everywhere.
     pub fn update(&mut self, tx: &mut Tx<'_>, changes: UserChanges) -> Result<()> {
         let mut sets: Vec<(&str, Box<dyn rusqlite::ToSql>)> = Vec::new();
         if let Some(name) = changes.name.filter(|n| *n != self.name) {
@@ -356,6 +356,7 @@ impl User {
             self.email_address = email.clone();
             sets.push(("email_address", Box::new(email)));
         }
+        let password_changed = changes.password_digest.is_some();
         if let Some(digest) = changes.password_digest.map(PasswordDigest::into_string) {
             self.password_digest = Some(digest.clone());
             sets.push(("password_digest", Box::new(digest)));
@@ -387,6 +388,19 @@ impl User {
         let mut values: Vec<&dyn rusqlite::ToSql> = sets.iter().map(|(_, v)| v.as_ref()).collect();
         values.push(&self.id);
         tx.conn().execute_cached(&sql, values.as_slice())?;
+        if password_changed {
+            self.sign_out_all_sessions(tx)?;
+        }
+        Ok(())
+    }
+
+    /// Ends every session, the changing browser's included, and removes every push subscription:
+    /// those belong to the user, so a browser that's signed out would keep getting notifications.
+    /// Browsers that sign in again post theirs again.
+    fn sign_out_all_sessions(&self, tx: &mut Tx<'_>) -> Result<()> {
+        tx.conn().execute_cached(r#"DELETE FROM "sessions" WHERE "sessions"."user_id" = ?"#, [self.id])?;
+        tx.conn().execute_cached(r#"DELETE FROM "push_subscriptions" WHERE "push_subscriptions"."user_id" = ?"#, [self.id])?;
+        self.reset_remote_connections(tx);
         Ok(())
     }
 
@@ -546,6 +560,12 @@ impl User {
             Some(digest) if !digest.is_empty() => rails_compat::password::verify(password, digest),
             _ => false,
         }
+    }
+
+    /// `password_salt&.last(10)`: changes with the password. A digest is `$2a$12$`, 22 characters
+    /// of salt, then the hash.
+    pub fn password_salt_suffix(&self) -> Option<&str> {
+        self.password_digest.as_deref()?.get(19..29)
     }
 
     pub fn is_member(&self) -> bool {

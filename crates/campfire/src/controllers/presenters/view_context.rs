@@ -13,10 +13,11 @@
 
 use std::sync::LazyLock;
 
-use campfire_db::{Account, User};
+use campfire_db::{Account, Session, User};
 use campfire_kit::{Ctx, Error, Format, Response, Result, StatusCode, format};
 use campfire_views::recorded::RecordedPage;
 use campfire_views::{AccountSummary, CurrentUser, Platform, ViewContext};
+use sha2::{Digest, Sha256};
 
 use crate::app::AppCtx;
 use crate::concerns;
@@ -97,6 +98,7 @@ impl Layout {
             request_url,
             referrer,
             last_room_visited_id: self.last_room_visited_id,
+            session_marker: concerns::current_session(c).map(session_marker),
             app_version: self.app_version.clone(),
         };
         render(&ctx).map_err(Error::internal)
@@ -130,6 +132,12 @@ pub fn stylesheet_tags() -> &'static campfire_assets::StylesheetTags {
     static TAGS: LazyLock<campfire_assets::StylesheetTags> =
         LazyLock::new(|| campfire_assets::stylesheet_link_tag_all(&[("data-turbo-track", "reload")]));
     &TAGS
+}
+
+/// The creation time keeps an id reused by a new database from looking like the same session.
+fn session_marker(session: &Session) -> String {
+    let session = format!("push-subscription-session-{}-{}", session.id, session.created_at.jiff().as_microsecond());
+    hex::encode(Sha256::digest(session.as_bytes()))
 }
 
 /// `Current.user` as the layout's meta tags and helpers see it.

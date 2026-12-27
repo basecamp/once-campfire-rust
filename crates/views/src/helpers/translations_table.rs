@@ -1,4 +1,5 @@
-/// `TranslationsHelper::TRANSLATIONS`, generated from reference/app/helpers/translations_helper.rb.
+/// `TranslationsHelper::TRANSLATIONS`, generated from reference/app/helpers/translations_helper.rb,
+/// plus `current_password`.
 pub const TRANSLATIONS: &[(&str, &[(&str, &str)])] = &[
     ("email_address", &[
         ("🇺🇸", "Enter your email address"),
@@ -17,6 +18,15 @@ pub const TRANSLATIONS: &[(&str, &[(&str, &str)])] = &[
         ("🇩🇪", "Geben Sie Ihr Passwort ein"),
         ("🇧🇷", "Insira sua senha"),
         ("🇯🇵", "パスワードを入力してください"),
+    ]),
+    ("current_password", &[
+        ("🇺🇸", "Enter your current password"),
+        ("🇪🇸", "Introduce tu contraseña actual"),
+        ("🇫🇷", "Saisissez votre mot de passe actuel"),
+        ("🇮🇳", "अपना वर्तमान पासवर्ड दर्ज करें"),
+        ("🇩🇪", "Geben Sie Ihr aktuelles Passwort ein"),
+        ("🇧🇷", "Insira sua senha atual"),
+        ("🇯🇵", "現在のパスワードを入力してください"),
     ]),
     ("update_password", &[
         ("🇺🇸", "Change password"),

@@ -3,7 +3,8 @@
 Files in `overrides/` shadow the reference app's assets of the same logical path (the path under
 `app/javascript`, `app/assets/*` or a vendored gem's asset directory), so the Rust app can change its
 frontend without editing the `reference/` submodule. `build.rs` puts that directory first on the load
-path.
+path. A new file under `controllers/` and the like is pinned in the import map with the rest of its
+directory.
 
 | File | Differs from the reference by |
 |---|---|
@@ -13,3 +14,5 @@ path.
 | `install-edge.svg` | New: a copy of `external/install-edge.svg` where `pwa/_install_instructions` looks for it. Rails can't find it, so Edge gets a 500 on profile and room pages |
 | `controllers/reply_controller.js` | A mention in the quoted message is replaced by a text node, as in the current Rails app |
 | `controllers/messages_controller.js` | A posted message takes the place of the pending one the composer showed by the client message id they share, since message element ids come from the record's id |
+| `controllers/notifications_controller.js` | Only a refused endpoint (422) unsubscribes the browser, not any failed response |
+| `controllers/push_subscription_sync_controller.js` | New, in the layout: posts the browser's push subscription again once per session, since changing the password removes the account's subscriptions |

@@ -76,6 +76,11 @@ pub fn current_session(c: &Ctx) -> Option<&Session> {
     c.current::<CurrentSession>().map(|current| &current.0)
 }
 
+/// `Current.session` where a before-action guarantees one: signed in, and not with a bot key.
+pub fn require_current_session(c: &Ctx) -> Result<&Session> {
+    current_session(c).ok_or_else(|| Error::internal(anyhow::anyhow!("no Current.session")))
+}
+
 /// `signed_in?`
 pub fn signed_in(c: &Ctx) -> bool {
     current_user(c).is_some()
@@ -275,12 +280,11 @@ pub async fn authenticate_by(c: &Ctx, email_address: String, password: String) -
 }
 
 /// `start_new_session_for(user)`. `None`, and nobody signed in, when the user stopped being
-/// active after the caller looked them up.
+/// active, or changed their password, after the caller looked them up.
 pub async fn start_new_session_for(c: &mut Ctx, user: User) -> Result<Option<Session>> {
     let (user_agent, ip) = (c.request.user_agent().map(str::to_string), c.request.remote_ip()?.to_string());
-    let user_id = user.id;
-    let started = c.app().write(move |tx| Session::start(tx, user_id, user_agent.as_deref(), Some(&ip))).await?;
-    let Some(session) = started else { return Ok(None) };
+    let (session, user) = c.app().write(move |tx| Ok((Session::start(tx, &user, user_agent.as_deref(), Some(&ip))?, user))).await?;
+    let Some(session) = session else { return Ok(None) };
     authenticated_as(c, session.clone(), Some(user), true).await?;
     Ok(Some(session))
 }

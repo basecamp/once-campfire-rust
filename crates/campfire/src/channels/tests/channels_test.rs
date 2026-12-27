@@ -29,7 +29,8 @@ async fn rejects_a_connection_without_or_with_a_bad_session_cookie() {
 async fn rejects_a_session_cookie_once_it_expires() {
     let app = start().await;
     let user_id = id("david");
-    let session = app.db.write(move |tx| Session::start(tx, user_id, Some("test"), Some("8.8.8.8"))).await.unwrap().unwrap();
+    let session =
+        app.db.write(move |tx| Session::start(tx, &User::find(tx.conn(), user_id)?, Some("test"), Some("8.8.8.8"))).await.unwrap().unwrap();
     let expires_at = app.now().jiff() + jiff::SignedDuration::from_secs(60);
     let cookie = app.cookie_with_token_expiring(&session.token, Some(expires_at));
 

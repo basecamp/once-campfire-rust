@@ -49,6 +49,9 @@ pub struct ViewContext<'a> {
     /// Id of `last_room_visited` (`TrackedRoomVisit`): the `last_room` cookie's room if the user
     /// is a member, else `Current.user.rooms.original`. `None` links back to the root.
     pub last_room_visited_id: Option<i64>,
+    /// Names the session without revealing its token, so the browser can tell when it's in a new
+    /// one and post its push subscription again.
+    pub session_marker: Option<String>,
     /// `Rails.application.config.app_version` (APP_VERSION, GIT_REVISION or "0").
     pub app_version: String,
 }

@@ -10,3 +10,28 @@
   layers: [server]
   reason: The custom-styles seed has the same deliberate JSON-escaped logo URL as pwa/manifest (README, "The web app manifest is valid JSON")
   owner: views
+
+- state: users/profile
+  layers: [pixels, server, live, aria]
+  reason: The profile asks for the current password to change it, in a field the frozen Rails app doesn't have (README, "Passwords")
+  owner: views
+
+- state: users/profile/**
+  layers: [pixels, server, live, aria]
+  reason: The profile asks for the current password to change it, in a field the frozen Rails app doesn't have (README, "Passwords")
+  owner: views
+
+- state: pwa/install/**
+  layers: [pixels, server, live, aria]
+  reason: The profile asks for the current password to change it, in a field the frozen Rails app doesn't have (README, "Passwords")
+  owner: views
+
+- state: interactions/flash_notice
+  layers: [pixels, server, live, aria]
+  reason: The profile asks for the current password to change it, in a field the frozen Rails app doesn't have (README, "Passwords")
+  owner: views
+
+- state: interactions/pwa_install/**
+  layers: [pixels, server, live, aria]
+  reason: The profile asks for the current password to change it, in a field the frozen Rails app doesn't have (README, "Passwords")
+  owner: views

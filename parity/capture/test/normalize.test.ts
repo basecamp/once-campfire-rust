@@ -93,3 +93,12 @@ test("compares message elements by the message's record id", () => {
   assert.equal(normalizeDocument(remove("message_0a1b-uuid")), normalizeDocument(remove("message_42")))
   assert.notEqual(normalizeDocument(remove("messages_rooms_open_1")), normalizeDocument(remove("messages_rooms_open_2")))
 })
+
+test("leaves out the script that posts push subscriptions again", () => {
+  const page = (pin = "", preload = "", element = "") => `<head><script type="importmap">{"imports":{"application":"/a.js"${pin}}}</script>${preload}</head><body><p>Hi</p>${element}</body>`
+  const path = "/assets/controllers/push_subscription_sync_controller-0123abcd.js"
+  assert.equal(normalizeDocument(page()), normalizeDocument(page(
+    `,"controllers/push_subscription_sync_controller":"${path}"`,
+    `<link rel="modulepreload" href="${path}">`,
+    `<div hidden data-controller="push-subscription-sync" data-push-subscription-sync-session-value="1"></div>`)))
+})
