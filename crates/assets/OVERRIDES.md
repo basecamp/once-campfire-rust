@@ -18,3 +18,4 @@ directory.
 | `controllers/push_subscription_sync_controller.js` | New, in the layout: posts the browser's push subscription again once per session, since changing the password removes the account's subscriptions |
 | `controllers/composer_controller.js` | Posts each message with its own request, after the one before, instead of submitting the form, which cancels the one before. A message or file that fails is marked failed and the rest are still sent |
 | `controllers/filter_controller.js` | Quotes and escapes the typed text in the selector, so names with spaces and punctuation are found |
+| `models/client_message.js` | Fills the pending message's template in one pass, so typed text that looks like a placeholder or a replacement pattern shows as it is |
