@@ -132,6 +132,27 @@ fn create_bot_with_webhook() {
 }
 
 #[test]
+fn create_bot_without_a_webhook_when_its_url_is_blank() {
+    let t = TestDb::new();
+    for url in ["", " \n"] {
+        let bot = t.write(move |tx| User::create_bot(tx, "Bender", Some(url)));
+        assert!(t.read(|c| Webhook::find_by_user(c, bot.id)).is_none(), "{url:?}");
+    }
+}
+
+#[test]
+fn a_webhook_with_an_empty_url_gets_nothing_delivered() {
+    let t = TestDb::new();
+    let bot = t.write(|tx| {
+        let bot = User::create_bot(tx, "Bender", None)?;
+        Webhook::create(tx, bot.id, Some(""))?;
+        Ok(bot)
+    });
+    t.write(move |tx| bot.deliver_webhook_later(tx, id("first")));
+    assert_eq!(t.events(), vec![]);
+}
+
+#[test]
 fn reset_bot_key() {
     let t = TestDb::new();
     let bot = t.write(|tx| User::create_bot(tx, "Bender", None));

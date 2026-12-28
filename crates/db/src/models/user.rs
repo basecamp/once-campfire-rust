@@ -336,7 +336,7 @@ impl User {
             tx,
             NewUser { name: name.to_string(), bot_token: Some(generate_bot_token()), role: Role::Bot, ..Default::default() },
         )?;
-        if let Some(url) = webhook_url {
+        if let Some(url) = webhook_url.filter(|url| !url.trim().is_empty()) {
             Webhook::create(tx, user.id, Some(url))?;
         }
         Ok(user)
@@ -492,9 +492,10 @@ impl User {
         tx.emit_after_commit(Event::DisconnectUser { user_id: self.id, reconnect });
     }
 
-    /// `deliver_webhook_later(message)`: only bots with a webhook.
+    /// `deliver_webhook_later(message)`: only bots with a webhook. Bots used to get one with an empty
+    /// URL when they were created without any, which Rails deletes in a migration.
     pub fn deliver_webhook_later(&self, tx: &mut Tx<'_>, message_id: i64) -> Result<()> {
-        if Webhook::find_by_user(tx.conn(), self.id)?.is_some() {
+        if self.webhook_url(tx.conn())?.is_some_and(|url| !url.trim().is_empty()) {
             tx.emit_after_commit(Event::DeliverWebhook { bot_id: self.id, message_id });
         }
         Ok(())
