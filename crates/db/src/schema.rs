@@ -11,6 +11,8 @@
 //! that list, never by position over `*`.
 
 use rails_compat::clock::Clock;
+use rusqlite::functions::FunctionFlags;
+use rusqlite::types::ValueRef;
 use rusqlite::{Connection, OptionalExtension, params};
 
 use crate::error::{Error, Result};
@@ -69,6 +71,24 @@ pub fn configure_connection(conn: &Connection) -> Result<()> {
     conn.pragma_update(None, "synchronous", "normal")?;
     conn.pragma_update(None, "journal_size_limit", 67_108_864)?;
     conn.pragma_update(None, "cache_size", 2000)?;
+    add_unicode_casefold(conn)?;
+    Ok(())
+}
+
+/// `unicode_casefold(text)`, as current Campfire adds to every connection: SQLite only knows the
+/// case of ASCII letters, in `LIKE` as in `LOWER()`, so "иг" doesn't match "Игорь". Uppercasing
+/// first also matches "strasse" to "Straße", as Unicode's case folding does.
+fn add_unicode_casefold(conn: &Connection) -> Result<()> {
+    let flags = FunctionFlags::SQLITE_UTF8 | FunctionFlags::SQLITE_DETERMINISTIC;
+    conn.create_scalar_function("unicode_casefold", 1, flags, |context| {
+        Ok(match context.get_raw(0) {
+            ValueRef::Text(text) => {
+                let text = String::from_utf8_lossy(text);
+                Some(text.chars().flat_map(char::to_uppercase).flat_map(char::to_lowercase).collect::<String>())
+            }
+            _ => None,
+        })
+    })?;
     Ok(())
 }
 
@@ -243,5 +263,17 @@ mod tests {
         prepare(&mut conn, "production", &SystemClock).unwrap();
         conn.execute("DELETE FROM schema_migrations WHERE version = '20251212154340'", []).unwrap();
         assert!(prepare(&mut conn, "production", &SystemClock).is_err());
+    }
+
+    #[test]
+    fn unicode_casefold_folds_every_script() {
+        let conn = Connection::open_in_memory().unwrap();
+        add_unicode_casefold(&conn).unwrap();
+        let fold =
+            |sql: &str| conn.query_row(&format!("SELECT unicode_casefold({sql})"), [], |row| row.get::<_, Option<String>>(0)).unwrap();
+        assert_eq!(fold("'ИГОРЬ ÉMILE ΩMEGA ΣΟΦΟΣ'").as_deref(), Some("игорь émile ωmega σοφοσ"));
+        assert_eq!(fold("'Straße'").as_deref(), Some("strasse"));
+        assert_eq!(fold("CAST(x'41ff42' AS TEXT)").as_deref(), Some("a\u{fffd}b"));
+        assert_eq!(fold("NULL"), None);
     }
 }

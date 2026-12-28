@@ -66,7 +66,7 @@ pub mod users {
         }
         sql.push_str(r#" "users"."status" = 0"#);
         if let Some(query) = query {
-            sql.push_str(" AND (name like ?)");
+            sql.push_str(" AND (unicode_casefold(name) like unicode_casefold(?))");
             values.push(Value::Text(format!("%{query}%")));
         }
         sql.push_str(" ORDER BY LOWER(name)");

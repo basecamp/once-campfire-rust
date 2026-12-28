@@ -188,7 +188,8 @@ behavior changes and compatibility limits are listed below.
   with creation times out of id order follow id order in search. A bounded global scan
   falls back to a membership-scoped query when most recent matches are inaccessible.
 - **People:** the account settings list every administrator and a page of members at a time, with
-  banned members on every page for administrators.
+  banned members on every page for administrators. Filtering people by name ignores case in every
+  script, not just ASCII.
 - **Routes and UI:** `/rooms/directs/:id` redirects to the room; infinite `Accept` q-values sort
   first or last by sign; EdgeHTML install instructions include the missing image; the new-ping
   picker requests JSON so suggestions appear.

@@ -41,7 +41,7 @@ serde_yaml   = "0.9"
 # Bundled SQLite 3.53, past 3.51.3's fix for the WAL-reset corruption bug, which the checkpointer
 # thread next to the writer (crates/db/src/database.rs) could hit. `cache` is the statement cache;
 # the other default feature only adds wasm crates to Cargo.lock.
-rusqlite     = { version = "0.40", default-features = false, features = ["bundled", "cache", "hooks"] }
+rusqlite     = { version = "0.40", default-features = false, features = ["bundled", "cache", "hooks", "functions"] }
 askama       = "0.14"
 jiff         = { version = "0.2", features = ["serde"] }
 thiserror    = "2"

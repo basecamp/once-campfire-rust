@@ -660,6 +660,16 @@ async fn autocompletes_users() {
     assert!(json.header("x-total-count").is_some());
     let users: serde_json::Value = serde_json::from_slice(&json.body).unwrap();
     assert!(users.as_array().unwrap().iter().all(|user| user["avatar_url"].as_str().unwrap().starts_with("http://campfire.test/users/")));
+    // In any script, whatever the case
+    let kevin: i64 = test.label("users.kevin").parse().unwrap();
+    let rename = "UPDATE users SET name = 'Давид Straße' WHERE id = ?";
+    test.booted.app.db.write(move |tx| Ok(tx.conn().execute(rename, [kevin])?)).await.unwrap();
+    for query in ["%D0%B4%D0%B0%D0%B2", "%D0%94%D0%90%D0%92", "STRASSE"] {
+        let found = browser.get(&format!("/autocompletable/users.json?query={query}")).await;
+        let users: serde_json::Value = serde_json::from_slice(&found.body).unwrap();
+        let names: Vec<_> = users.as_array().unwrap().iter().map(|user| user["name"].as_str().unwrap()).collect();
+        assert_eq!(names, ["Давид Straße"], "{query}");
+    }
     assert_eq!(browser.get("/autocompletable/users?room_id=999999").await.status, StatusCode::NOT_FOUND);
 }
 
