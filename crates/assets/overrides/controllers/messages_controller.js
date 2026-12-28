@@ -142,6 +142,9 @@ export default class extends Controller {
   // Callbacks
 
   #allContentViewed() {
+    // Not while the last page loads, as what's shown is about to be replaced
+    if (this.#catchingUp) return
+
     this.latestTarget.hidden = true
     this.#appendHeldMessages()
   }

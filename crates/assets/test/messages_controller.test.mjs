@@ -192,6 +192,7 @@ test("a message that arrives while the last page loads is shown after it", async
   }
   const returned = page.controller.returnToLatest()
   await page.stream("append", "messages", [ 10 ])
+  page.allContentViewed()
   load()
   await returned
   assert.deepEqual([ page.list.ids, page.latest.hidden ], [ [ 8, 9, 10 ], true ])
