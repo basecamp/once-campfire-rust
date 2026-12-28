@@ -13,6 +13,8 @@ export default class extends Controller {
   static values = { loadedAt: Number, url: String, }
 
   #lastLoadedAt
+  #missedSince = null
+  #refreshes = 0
   #connected = false
   #offlineTimer = null
   #reconnectTimer = null
@@ -97,8 +99,15 @@ export default class extends Controller {
     }, RECONNECT_AFTER_DISCONNECTED_TIMEOUT + Math.random() * RECONNECT_AFTER_DISCONNECTED_JITTER)
   }
 
-  #refresh(reason) {
-    get(this.urlValue, { query: { since: this.#lastLoadedAt, shown: this.#shownMessageIds, reason: reason }, responseKind: "turbo-stream" })
+  // A message that arrives before the answer is newer than what was missed. So until the last refresh is answered, the
+  // next one starts where it did.
+  async #refresh(reason) {
+    const refresh = ++this.#refreshes
+    const since = this.#missedSince ??= this.#lastLoadedAt
+    const query = { since, shown: this.#shownMessageIds, reason }
+    const response = await get(this.urlValue, { query, responseKind: "turbo-stream" }).catch(() => null)
+
+    if (response?.ok && refresh === this.#refreshes) this.#missedSince = null
   }
 
   // Messages deleted meanwhile are gone from the room, so the refresh can't send them: it's told which ones the page

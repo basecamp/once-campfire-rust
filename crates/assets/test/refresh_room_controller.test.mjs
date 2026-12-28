@@ -2,11 +2,13 @@ import { test } from "node:test"
 import assert from "node:assert/strict"
 import { loadController } from "./support.mjs"
 
+const settled = () => new Promise((resolve) => setTimeout(resolve))
+
 // A room page loaded at 100, whose timers run when the test says so.
 async function roomPage() {
   const page = { refreshes: [], events: [], timers: new Map(), reconnects: 0, shown: [] }
   const RefreshRoomController = loadController("refresh_room_controller.js", {
-    get: (_url, { query }) => page.refreshes.push(query),
+    get: (_url, { query }) => new Promise((resolve, reject) => page.refreshes.push({ ...query, answer: resolve, drop: reject })),
     cable: {
       subscribeTo: async (_channel, callbacks) => {
         Object.assign(page, callbacks)
@@ -40,12 +42,34 @@ async function roomPage() {
 test("a refresh starts at the last message that came in while connected", async () => {
   const page = await roomPage()
   page.connected()
+  page.refreshes[0].answer({ ok: true })
+  await settled()
   page.receive(200)
   page.disconnected({ willAttemptReconnect: true })
   page.receive(300)
   page.connected()
 
   assert.deepEqual(page.refreshes.map(({ since }) => since), [ 100, 200 ])
+})
+
+test("a refresh that wasn't answered, or failed, is made again from where it started", async () => {
+  const page = await roomPage()
+  const reconnect = () => { page.disconnected({ willAttemptReconnect: true }); page.connected() }
+  page.connected()
+  page.receive(200)
+  reconnect()
+  page.refreshes[0].answer({ ok: true })
+  page.refreshes[1].drop(new Error("offline"))
+  await settled()
+  reconnect()
+  page.refreshes[2].answer({ ok: false })
+  await settled()
+  reconnect()
+  page.refreshes[3].answer({ ok: true })
+  await settled()
+  reconnect()
+
+  assert.deepEqual(page.refreshes.map(({ since }) => since), [ 100, 100, 100, 100, 200 ])
 })
 
 test("a dropped connection is tried again once, soon, unless the server said not to", async () => {
