@@ -152,6 +152,10 @@ export default class MessagePaginator {
     if (resp.statusCode === 200) {
       const page = await this.#formatPage(resp)
       this.#container.replaceChildren(page)
+    } else if (resp.statusCode === 204) {
+      this.#container.replaceChildren()
+    } else {
+      throw new Error(`The last page of messages can't be loaded: ${resp.statusCode}`)
     }
   }
 

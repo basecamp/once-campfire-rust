@@ -179,3 +179,28 @@ test("messages sent while the last page loads are shown after it, in order", asy
   await page.controller.insertPendingMessage("c", "text")
   assert.deepEqual(events.at(-1), "c")
 })
+
+test("a message that arrives while the last page loads is shown after it", async () => {
+  const page = room(1, 2)
+  await page.stream("append", "messages", [ 3 ], [ "incomplete" ])
+  let load
+  page.paginator.resetToLastPage = async () => {
+    page.paginator.upToDate = true
+    await new Promise((resolve) => load = resolve)
+    page.list.children = []
+    for (const id of [ 8, 9 ]) page.list.append(new Message(id))
+  }
+  const returned = page.controller.returnToLatest()
+  await page.stream("append", "messages", [ 10 ])
+  load()
+  await returned
+  assert.deepEqual([ page.list.ids, page.latest.hidden ], [ [ 8, 9, 10 ], true ])
+})
+
+test("the way to the latest message stays when it can't be loaded", async () => {
+  const page = room(1, 2)
+  await page.stream("append", "messages", [ 3 ], [ "incomplete" ])
+  page.paginator.resetToLastPage = async () => { throw new Error("500") }
+  await page.controller.returnToLatest()
+  assert.equal(page.latest.hidden, false)
+})

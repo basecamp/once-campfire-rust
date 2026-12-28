@@ -65,7 +65,7 @@ export default class extends Controller {
 
     if (target === this.messagesTarget.id) {
       const render = event.detail.render
-      const upToDate = this.#paginator.upToDate
+      const upToDate = this.#paginator.upToDate && !this.#catchingUp
 
       if (upToDate) {
         if (event.detail.newStream.hasAttribute("incomplete")) {
@@ -101,8 +101,13 @@ export default class extends Controller {
 
   async returnToLatest() {
     this.latestTarget.hidden = true
-    await this.#ensureUpToDate()
-    this.#scrollManager.autoscroll(true)
+
+    try {
+      await this.#ensureUpToDate()
+      this.#scrollManager.autoscroll(true)
+    } catch {
+      this.latestTarget.hidden = false
+    }
   }
 
   async editMyLastMessage() {
@@ -160,7 +165,8 @@ export default class extends Controller {
     }
   }
 
-  // Loading the last page replaces the list, so whatever comes meanwhile waits for the same load.
+  // Loading the last page replaces the list, so whatever comes meanwhile waits for it: messages sent, for the same
+  // load, and those that arrive, with the ones held.
   async #ensureUpToDate() {
     if (!this.#paginator.upToDate) {
       this.#catchingUp ??= this.#catchUp().finally(() => this.#catchingUp = null)
@@ -171,6 +177,7 @@ export default class extends Controller {
 
   async #catchUp() {
     await this.#paginator.resetToLastPage()
+    this.latestTarget.hidden = true
     this.#appendHeldMessages()
   }
 

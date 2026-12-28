@@ -49,3 +49,23 @@ test("a page puts the messages the list already shows in order, unless one is be
     "message_1 first", "message_5 live", "message_1000 end", "message_2 page", "message_4 page",
   ])
 })
+
+test("the list is at its end only once the last page is loaded", async () => {
+  const outcomes = []
+  for (const answer of [ { statusCode: 200, html: "" }, { statusCode: 204 }, { statusCode: 500 }, null ]) {
+    let shown = "old"
+    const MessagePaginator = loadClass("models/message_paginator.js", {
+      get: async () => { if (answer) return answer; throw new Error("offline") },
+      parseHTMLFragment: () => list(message(9, "page")),
+      ThreadStyle: {},
+      MutationObserver: class { observe() {} },
+      IntersectionObserver: class {},
+    })
+    const container = { replaceChildren: (page) => shown = page ? "page" : "empty" }
+    const paginator = new MessagePaginator(container, "http://campfire.test/rooms/1/messages", { format() {} }, () => {})
+    paginator.upToDate = false
+    const loaded = await paginator.resetToLastPage().then(() => true, () => false)
+    outcomes.push([ loaded, paginator.upToDate, shown ])
+  }
+  assert.deepEqual(outcomes, [ [ true, true, "page" ], [ true, true, "empty" ], [ false, false, "old" ], [ false, false, "old" ] ])
+})
