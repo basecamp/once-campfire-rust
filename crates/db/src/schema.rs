@@ -77,14 +77,17 @@ pub fn configure_connection(conn: &Connection) -> Result<()> {
 
 /// `unicode_casefold(text)`, as current Campfire adds to every connection: SQLite only knows the
 /// case of ASCII letters, in `LIKE` as in `LOWER()`, so "иг" doesn't match "Игорь". Uppercasing
-/// first also matches "strasse" to "Straße", as Unicode's case folding does.
+/// in between also matches "strasse" to "Straße", as Unicode's case folding does, and lowercasing first
+/// matches both to "STRAẞE".
 fn add_unicode_casefold(conn: &Connection) -> Result<()> {
     let flags = FunctionFlags::SQLITE_UTF8 | FunctionFlags::SQLITE_DETERMINISTIC;
     conn.create_scalar_function("unicode_casefold", 1, flags, |context| {
         Ok(match context.get_raw(0) {
             ValueRef::Text(text) => {
                 let text = String::from_utf8_lossy(text);
-                Some(text.chars().flat_map(char::to_uppercase).flat_map(char::to_lowercase).collect::<String>())
+                Some(
+                    text.chars().flat_map(char::to_lowercase).flat_map(char::to_uppercase).flat_map(char::to_lowercase).collect::<String>(),
+                )
             }
             _ => None,
         })
@@ -272,7 +275,7 @@ mod tests {
         let fold =
             |sql: &str| conn.query_row(&format!("SELECT unicode_casefold({sql})"), [], |row| row.get::<_, Option<String>>(0)).unwrap();
         assert_eq!(fold("'ИГОРЬ ÉMILE ΩMEGA ΣΟΦΟΣ'").as_deref(), Some("игорь émile ωmega σοφοσ"));
-        assert_eq!(fold("'Straße'").as_deref(), Some("strasse"));
+        assert_eq!(fold("'Straße STRAẞE STRASSE'").as_deref(), Some("strasse strasse strasse"));
         assert_eq!(fold("CAST(x'41ff42' AS TEXT)").as_deref(), Some("a\u{fffd}b"));
         assert_eq!(fold("NULL"), None);
     }
