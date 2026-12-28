@@ -1,0 +1,49 @@
+import { test } from "node:test"
+import assert from "node:assert/strict"
+import { loadController } from "./support.mjs"
+
+// A room page loaded at 100, whose timers run when the test says so.
+async function roomPage() {
+  const page = { refreshes: [], events: [], timers: new Map(), reconnects: 0, shown: [] }
+  const RefreshRoomController = loadController("refresh_room_controller.js", {
+    get: (_url, { query }) => page.refreshes.push(query),
+    cable: {
+      subscribeTo: async (_channel, callbacks) => {
+        Object.assign(page, callbacks)
+        return { unsubscribe() {}, consumer: { connect() { page.reconnects++ } } }
+      },
+    },
+    pageIsTurboPreview: () => false,
+    setTimeout: (callback, delay) => { const id = Symbol(); page.timers.set(id, { callback, delay }); return id },
+    clearTimeout: (id) => page.timers.delete(id),
+    window: {},
+  })
+  page.controller = Object.assign(new RefreshRoomController(), {
+    loadedAtValue: 100,
+    urlValue: "/rooms/1/refresh",
+    dispatch: (name) => page.events.push(name),
+    get messageTargets() { return page.shown.map((messageId) => ({ dataset: { messageId } })) },
+  })
+  page.receive = (messageUpdatedAt) => page.controller.messageTargetConnected({ dataset: { messageUpdatedAt } })
+  page.run = (within) => {
+    for (const [ id, { callback, delay } ] of page.timers) {
+      if (delay <= within) {
+        page.timers.delete(id)
+        callback()
+      }
+    }
+  }
+  await page.controller.connect()
+  return page
+}
+
+test("a refresh starts at the last message that came in while connected", async () => {
+  const page = await roomPage()
+  page.connected()
+  page.receive(200)
+  page.disconnected({ willAttemptReconnect: true })
+  page.receive(300)
+  page.connected()
+
+  assert.deepEqual(page.refreshes.map(({ since }) => since), [ 100, 200 ])
+})

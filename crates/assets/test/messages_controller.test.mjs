@@ -55,3 +55,70 @@ test("a posted message leaves other posted messages with its client message id i
 
   assert.deepEqual([ first.removed, second.removed ], [ false, false ])
 })
+
+// A message in a list, or in a stream's template, where moving one takes it from where it was.
+class Message {
+  constructor(id, sortValue = id) { Object.assign(this, { id: `message_${id}`, dataset: { sortValue: `${sortValue}` } }) }
+  get previousElementSibling() { return this.parentElement.children[this.parentElement.children.indexOf(this) - 1] ?? null }
+  querySelector() { return null }
+  remove() { this.parentElement?.children.splice(this.parentElement.children.indexOf(this), 1); this.parentElement = null }
+  before(message) { message.remove(); this.parentElement.insert(message, this.parentElement.children.indexOf(this)) }
+}
+
+class List {
+  children = []
+  constructor(...messages) { messages.forEach((message) => this.append(message)) }
+  insert(message, index) { message.parentElement = this; this.children.splice(index, 0, message) }
+  append(message) { message.remove(); this.insert(message, this.children.length) }
+  querySelectorAll() { return [ ...this.children ] }
+  getElementById(id) { return this.children.find((message) => message.id === id) ?? null }
+  get ids() { return this.children.map(({ id }) => Number(id.slice("message_".length))) }
+}
+
+// A room's page whose list is at its end, or catching up, and what its streams do to it.
+function room(...ids) {
+  const list = Object.assign(new List(...ids.map((id) => new Message(id))), { id: "messages" })
+  const page = { list, latest: { hidden: true } }
+  globalThis.document = list
+  const MessagesController = loadController("messages_controller.js", {
+    ...imports,
+    MessagePaginator: class {
+      upToDate = true
+      constructor(_list, _url, _formatter, allContentViewed) { Object.assign(page, { paginator: this, allContentViewed }) }
+      monitor() {}
+      trimExcessMessages() {}
+      async resetToLastPage() { this.upToDate = true }
+    },
+    ScrollManager: class { async autoscroll(_force, render) { await render?.(); return true } },
+    location: { pathname: "/rooms/1" },
+  })
+  page.controller = Object.assign(new MessagesController(), { messagesTarget: list, latestTarget: page.latest, templateTarget: {} })
+  page.controller.connect()
+  page.stream = async (action, target, ids = [], attributes = []) => {
+    const newStream = {
+      action,
+      templateContent: new List(...ids.map((id) => new Message(id))),
+      getAttribute: () => target,
+      hasAttribute: (name) => attributes.includes(name),
+    }
+    // As Turbo appends: what's there already moves to the end.
+    const detail = {
+      newStream,
+      render(stream) {
+        for (const message of stream.templateContent.querySelectorAll()) {
+          list.getElementById(message.id)?.remove()
+          list.append(message)
+        }
+      },
+    }
+    await page.controller.beforeStreamRender({ detail })
+    await detail.render(newStream)
+  }
+  return page
+}
+
+test("the messages a refresh brings go before one that arrived live meanwhile", async () => {
+  const page = room(1, 2, 6)
+  await page.stream("append", "messages", [ 3, 4, 5 ])
+  assert.deepEqual(page.list.ids, [ 1, 2, 3, 4, 5, 6 ])
+})
