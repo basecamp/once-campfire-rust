@@ -20,6 +20,9 @@ pub enum Event {
     /// `RemoveBannedContentJob.perform_later(user)` (`User::Bannable#apply_ban`).
     RemoveBannedContent { user_id: i64 },
 
+    /// `Room::DestroyJob.perform_later(room)` (`Room#destroy_later`).
+    DestroyRoom { room_id: i64 },
+
     /// `Bot::WebhookJob.perform_later(bot, message)` (`User::Bot#deliver_webhook_later`).
     DeliverWebhook { bot_id: i64, message_id: i64 },
 

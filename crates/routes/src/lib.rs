@@ -60,6 +60,7 @@ path!(room_messages(room_id), "/rooms/{room_id}/messages");
 path!(new_room_message(room_id), "/rooms/{room_id}/messages/new");
 path!(room_message(room_id, id), "/rooms/{room_id}/messages/{id}");
 path!(edit_room_message(room_id, id), "/rooms/{room_id}/messages/{id}/edit");
+path!(room_bot_api_messages(room_id), "/rooms/{room_id}/bot/messages");
 path!(room_bot_messages(room_id, bot_key), "/rooms/{room_id}/{bot_key}/messages");
 path!(room_bot_message(room_id, bot_key, id), "/rooms/{room_id}/{bot_key}/messages/{id}");
 path!(room_bot_message_boosts(room_id, bot_key, message_id), "/rooms/{room_id}/{bot_key}/messages/{message_id}/boosts");
@@ -99,6 +100,11 @@ path!(rails_health_check, "/up");
 /// `direct :fresh_user_avatar` — cache-busting avatar URL keyed by the signed avatar token.
 pub fn fresh_user_avatar(avatar_token: impl Display, updated_at_number: impl Display) -> String {
     format!("/users/{avatar_token}/avatar?v={updated_at_number}")
+}
+
+/// `direct :fresh_custom_styles` — `v` is the account's `updated_at.to_fs(:epoch)`.
+pub fn fresh_custom_styles(v: &str) -> String {
+    format!("{}?v={v}", account_custom_styles())
 }
 
 /// `direct :fresh_account_logo` — `v` is the account's `updated_at.to_fs(:number)`, when present.

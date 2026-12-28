@@ -30,7 +30,7 @@
     {{ h::user_filter_search_tag() }}
     {%- endif %}
 
-    <div data-filter-target="list" contents>
+    <div data-filter-target="list" role="presentation" contents>
       {%- for user in form.users %}
       {% include "rooms/opens/_user.html" %}
       {%- endfor %}

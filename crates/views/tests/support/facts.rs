@@ -1,6 +1,7 @@
 //! Loads `tests/golden/a/facts.json` (written by reference-tools/views/a/render.rb) and builds
 //! the `ViewContext` a case was rendered with.
 
+use super::page_differences::with_page_differences;
 use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::OnceLock;
@@ -21,7 +22,7 @@ pub fn facts() -> &'static Value {
 }
 
 pub fn golden(name: &str, ext: &str) -> String {
-    std::fs::read_to_string(golden_dir().join(format!("{name}.{ext}"))).unwrap()
+    with_page_differences(std::fs::read_to_string(golden_dir().join(format!("{name}.{ext}"))).unwrap())
 }
 
 pub fn case(name: &str) -> &'static Value {
@@ -109,12 +110,13 @@ pub fn with_context<R>(name: &str, request: Request, f: impl FnOnce(&ViewContext
         asset_path: &asset_path,
         importmap_tags: facts["importmap_tags"].as_str().unwrap(),
         stylesheet_tags: facts["stylesheet_tags"].as_str().unwrap(),
-        custom_styles: str_of(&account["custom_styles"]),
+        custom_styles_path: str_of(&account["custom_styles"]).map(|_| "/account/custom_styles?v=1".into()),
         cable_url: "/cable".into(),
         request_url: format!("{base_url}{}", case["path"].as_str().unwrap()),
         base_url,
         referrer: str_of(&case["referrer"]),
         last_room_visited_id: current.and_then(|user| user["original_room_id"].as_i64()),
+        session_marker: None,
         app_version: facts["app_version"].as_str().unwrap().to_string(),
     };
     f(&ctx)

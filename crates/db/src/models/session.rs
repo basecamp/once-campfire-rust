@@ -5,6 +5,7 @@ use rusqlite::{Connection, params};
 
 use crate::database::Tx;
 use crate::error::{OptionalExt, Result};
+use crate::models::user::User;
 use crate::sql::{self, CachedStatements, columns, query_all, query_one};
 use crate::time::Timestamp;
 
@@ -78,21 +79,22 @@ impl Session {
     /// `user.sessions.start!(user_agent:, ip_address:)`: a new 24-character base58
     /// `has_secure_token`, and `last_active_at ||= Time.now` in `before_create`.
     ///
-    /// `None` when the user isn't active. The caller read the user before this write began, and
-    /// a ban or deactivation may have committed since, so the insert checks the status itself.
-    pub fn start(tx: &mut Tx<'_>, user_id: i64, user_agent: Option<&str>, ip_address: Option<&str>) -> Result<Option<Self>> {
+    /// `None` when the user isn't active, or no longer has the password `user` was read with. The
+    /// caller read the user, and checked their password or sign-in link, before this write began.
+    /// A ban, deactivation or password change may have committed since, so the insert checks.
+    pub fn start(tx: &mut Tx<'_>, user: &User, user_agent: Option<&str>, ip_address: Option<&str>) -> Result<Option<Self>> {
         let now = tx.now();
         let last_active_at = tx.now();
         let token = sql::base58(24);
         let id: Option<i64> = query_one(
             tx.conn(),
-            r#"INSERT INTO "sessions" ("created_at", "ip_address", "last_active_at", "token", "updated_at", "user_agent", "user_id") SELECT ?, ?, ?, ?, ?, ?, "users"."id" FROM "users" WHERE "users"."id" = ? AND "users"."status" = 0 RETURNING "id""#,
-            params![now, ip_address, last_active_at, token, now, user_agent, user_id],
+            r#"INSERT INTO "sessions" ("created_at", "ip_address", "last_active_at", "token", "updated_at", "user_agent", "user_id") SELECT ?, ?, ?, ?, ?, ?, "users"."id" FROM "users" WHERE "users"."id" = ? AND "users"."status" = 0 AND "users"."password_digest" IS ? RETURNING "id""#,
+            params![now, ip_address, last_active_at, token, now, user_agent, user.id, user.password_digest],
             |r| r.get(0),
         )?;
         Ok(id.map(|id| Self {
             id,
-            user_id,
+            user_id: user.id,
             token,
             ip_address: ip_address.map(Into::into),
             user_agent: user_agent.map(Into::into),
@@ -100,6 +102,10 @@ impl Session {
             created_at: now,
             updated_at: now,
         }))
+    }
+
+    pub fn exists(conn: &Connection, id: i64) -> Result<bool> {
+        sql::exists(conn, r#"SELECT 1 AS one FROM "sessions" WHERE "sessions"."id" = ? LIMIT 1"#, [id])
     }
 
     /// Whether [`Self::resume`] would refresh the session at `now`: its activity is over an hour old.

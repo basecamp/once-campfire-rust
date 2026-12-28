@@ -18,7 +18,10 @@ export default class FileUploader {
     const result = new Promise((resolve, reject) => {
       req.addEventListener("readystatechange", () => {
         if (req.readyState === XMLHttpRequest.DONE) {
-          if (req.status < 400) {
+          // Only a successful stream answer is the posted message. No answer at all (status 0, as when the network is
+          // down), an error (a room that's gone answers with a stream too), or a page (the sign-in after the session
+          // ended) means it wasn't.
+          if (this.#succeeded(req) && this.#answeredWithStream(req)) {
             resolve(req.response)
           } else {
             reject()
@@ -36,5 +39,13 @@ export default class FileUploader {
       const percent = Math.round((event.loaded / event.total) * 100)
       this.progressCallback(percent, this.clientMessageId, this.file)
     }
+  }
+
+  #succeeded(req) {
+    return req.status >= 200 && req.status < 300
+  }
+
+  #answeredWithStream(req) {
+    return req.getResponseHeader("Content-Type")?.startsWith("text/vnd.turbo-stream.html") ?? false
   }
 }

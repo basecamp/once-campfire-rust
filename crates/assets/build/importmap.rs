@@ -18,7 +18,8 @@ enum Entry {
 
 /// Importmap::Map#expanded_packages_and_directories: pins in insertion order, then every
 /// directory expanded; a later entry for an existing name keeps its position (a Ruby Hash).
-pub fn expand(importmap_rb: &Path, rails_root: &Path) -> Vec<Pin> {
+/// `overrides` holds more files for the directories under `app/javascript`.
+pub fn expand(importmap_rb: &Path, rails_root: &Path, overrides: &Path) -> Vec<Pin> {
     let source = fs::read_to_string(importmap_rb).unwrap();
     let mut packages: Vec<Pin> = Vec::new();
     let mut directories: Vec<(String, Option<String>, Option<String>, bool)> = Vec::new();
@@ -41,11 +42,14 @@ pub fn expand(importmap_rb: &Path, rails_root: &Path) -> Vec<Pin> {
         if !root.exists() {
             continue;
         }
-        let mut files = Vec::new();
-        javascript_files_in_tree(&root, &mut files);
-        files.sort();
-        for file in files {
-            let filename = file.strip_prefix(&root).unwrap().to_string_lossy().into_owned();
+        let mut filenames = filenames_in_tree(&root);
+        if let Some(overridden) = dir.strip_prefix("app/javascript/").map(|dir| overrides.join(dir)).filter(|dir| dir.exists()) {
+            filenames.extend(filenames_in_tree(&overridden));
+        }
+        filenames.sort();
+        filenames.dedup();
+        for filename in filenames {
+            let filename = filename.to_string_lossy().into_owned();
             let name = module_name_from(&filename, under.as_deref());
             let path = [to.as_deref().or(under.as_deref()), Some(filename.as_str())]
                 .into_iter()
@@ -73,6 +77,12 @@ fn module_name_from(filename: &str, under: Option<&str>) -> String {
     let stem = filename.strip_suffix(extname).unwrap_or(filename);
     let stem = if stem == "index" { "" } else { stem.strip_suffix("/index").unwrap_or(stem) };
     [under, Some(stem).filter(|s| !s.is_empty())].into_iter().flatten().collect::<Vec<_>>().join("/")
+}
+
+fn filenames_in_tree(root: &Path) -> Vec<PathBuf> {
+    let mut files = Vec::new();
+    javascript_files_in_tree(root, &mut files);
+    files.iter().map(|file| file.strip_prefix(root).unwrap().to_path_buf()).collect()
 }
 
 /// `Dir[path.join("**/*.js{,m}")]`: Dir globs skip dotfiles and dot-directories.

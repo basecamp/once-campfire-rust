@@ -213,26 +213,6 @@ impl User {
         query_all(conn, concat!("SELECT ", user_columns!(), r#" FROM "users" WHERE "users"."status" = 0"#), [], Self::from_row)
     }
 
-    /// `User.active.filtered_by(query).ordered`
-    pub fn active_filtered_by_ordered(conn: &Connection, query: &str) -> Result<Vec<Self>> {
-        query_all(
-            conn,
-            concat!("SELECT ", user_columns!(), r#" FROM "users" WHERE "users"."status" = 0 AND (name like ?) ORDER BY LOWER(name)"#),
-            [format!("%{query}%")],
-            Self::from_row,
-        )
-    }
-
-    /// `User.active.ordered.without_bots`
-    pub fn active_ordered_without_bots(conn: &Connection) -> Result<Vec<Self>> {
-        query_all(
-            conn,
-            concat!("SELECT ", user_columns!(), r#" FROM "users" WHERE "users"."status" = 0 AND "users"."role" != 2 ORDER BY LOWER(name)"#),
-            [],
-            Self::from_row,
-        )
-    }
-
     /// `User.active_bots.ordered`
     pub fn active_bots_ordered(conn: &Connection) -> Result<Vec<Self>> {
         query_all(
@@ -336,7 +316,7 @@ impl User {
             tx,
             NewUser { name: name.to_string(), bot_token: Some(generate_bot_token()), role: Role::Bot, ..Default::default() },
         )?;
-        if let Some(url) = webhook_url {
+        if let Some(url) = webhook_url.filter(|url| !url.trim().is_empty()) {
             Webhook::create(tx, user.id, Some(url))?;
         }
         Ok(user)
@@ -345,7 +325,7 @@ impl User {
     // Updating
 
     /// `user.update(attributes)`: writes only what changed, and nothing at all (not even
-    /// `updated_at`) when nothing did.
+    /// `updated_at`) when nothing did. A new password signs the user out everywhere.
     pub fn update(&mut self, tx: &mut Tx<'_>, changes: UserChanges) -> Result<()> {
         let mut sets: Vec<(&str, Box<dyn rusqlite::ToSql>)> = Vec::new();
         if let Some(name) = changes.name.filter(|n| *n != self.name) {
@@ -356,6 +336,7 @@ impl User {
             self.email_address = email.clone();
             sets.push(("email_address", Box::new(email)));
         }
+        let password_changed = changes.password_digest.is_some();
         if let Some(digest) = changes.password_digest.map(PasswordDigest::into_string) {
             self.password_digest = Some(digest.clone());
             sets.push(("password_digest", Box::new(digest)));
@@ -387,6 +368,19 @@ impl User {
         let mut values: Vec<&dyn rusqlite::ToSql> = sets.iter().map(|(_, v)| v.as_ref()).collect();
         values.push(&self.id);
         tx.conn().execute_cached(&sql, values.as_slice())?;
+        if password_changed {
+            self.sign_out_all_sessions(tx)?;
+        }
+        Ok(())
+    }
+
+    /// Ends every session, the changing browser's included, and removes every push subscription:
+    /// those belong to the user, so a browser that's signed out would keep getting notifications.
+    /// Browsers that sign in again post theirs again.
+    fn sign_out_all_sessions(&self, tx: &mut Tx<'_>) -> Result<()> {
+        tx.conn().execute_cached(r#"DELETE FROM "sessions" WHERE "sessions"."user_id" = ?"#, [self.id])?;
+        tx.conn().execute_cached(r#"DELETE FROM "push_subscriptions" WHERE "push_subscriptions"."user_id" = ?"#, [self.id])?;
+        self.reset_remote_connections(tx);
         Ok(())
     }
 
@@ -439,7 +433,8 @@ impl User {
             })?;
         let mut seen = Vec::new();
         for ip in ips.into_iter().flatten().filter(|ip| !ip.trim().is_empty()) {
-            if !seen.contains(&ip) {
+            // As in current Rails: a ban can't hold a private address, and the user is banned without it
+            if !seen.contains(&ip) && Ban::is_public_address(&ip) != Some(false) {
                 Ban::create(tx, self.id, &ip)?;
                 seen.push(ip);
             }
@@ -477,9 +472,10 @@ impl User {
         tx.emit_after_commit(Event::DisconnectUser { user_id: self.id, reconnect });
     }
 
-    /// `deliver_webhook_later(message)`: only bots with a webhook.
+    /// `deliver_webhook_later(message)`: only bots with a webhook. Bots used to get one with an empty
+    /// URL when they were created without any, which Rails deletes in a migration.
     pub fn deliver_webhook_later(&self, tx: &mut Tx<'_>, message_id: i64) -> Result<()> {
-        if Webhook::find_by_user(tx.conn(), self.id)?.is_some() {
+        if self.webhook_url(tx.conn())?.is_some_and(|url| !url.trim().is_empty()) {
             tx.emit_after_commit(Event::DeliverWebhook { bot_id: self.id, message_id });
         }
         Ok(())
@@ -546,6 +542,12 @@ impl User {
             Some(digest) if !digest.is_empty() => rails_compat::password::verify(password, digest),
             _ => false,
         }
+    }
+
+    /// `password_salt&.last(10)`: changes with the password. A digest is `$2a$12$`, 22 characters
+    /// of salt, then the hash.
+    pub fn password_salt_suffix(&self) -> Option<&str> {
+        self.password_digest.as_deref()?.get(19..29)
     }
 
     pub fn is_member(&self) -> bool {

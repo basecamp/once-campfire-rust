@@ -8,7 +8,9 @@
 #[cfg(test)]
 mod tests;
 
-use campfire_db::{Account, CachedStatements, Connection, Membership, PushSubscription, Room, RoomType, User, placeholders, query_all};
+use campfire_db::{
+    Account, CachedStatements, Connection, Membership, PushSubscription, Role, Room, RoomType, User, placeholders, query_all,
+};
 use campfire_kit::Ctx;
 use campfire_views::Platform;
 use campfire_views::accounts::{Bot, BotForm, BotRoom, HelpContact};
@@ -17,21 +19,33 @@ use campfire_views::users::{
 };
 use rails_compat::Secrets;
 use rails_compat::global_id::{self, GlobalId};
+use rails_compat::token_for::TokenDefinition;
 use rusqlite::{OptionalExtension, params};
+use serde_json::json;
 
 use super::{attachments, epoch_string, to_fs_number, user_summary};
 
 /// `User::Transferable::TRANSFER_LINK_EXPIRY_DURATION`
 pub const TRANSFER_LINK_EXPIRY: jiff::SignedDuration = jiff::SignedDuration::from_hours(4);
 
-/// `user.transfer_id`: `signed_id(purpose: :transfer, expires_in: 4.hours)`.
-pub fn transfer_id(secrets: &Secrets, user_id: i64, now: jiff::Timestamp) -> String {
-    rails_compat::signed_id::generate(secrets, "User", user_id, Some("transfer"), Some(now + TRANSFER_LINK_EXPIRY))
+/// `generates_token_for :transfer, expires_in: 4.hours do password_salt&.last(10) end`: bound to
+/// the password, so a link stops working once it changes.
+const TRANSFER: TokenDefinition = TokenDefinition { model_name: "User", purpose: "transfer", expires_in: TRANSFER_LINK_EXPIRY };
+
+/// `user.transfer_id`: `generate_token_for(:transfer)`.
+pub fn transfer_id(secrets: &Secrets, user: &User, now: jiff::Timestamp) -> String {
+    TRANSFER.generate(secrets, user.id, &json!(user.password_salt_suffix()), now)
 }
 
-/// `User.find_by_transfer_id(id)`: the user id, if the signature and expiry check out.
-pub fn user_id_from_transfer_id(secrets: &Secrets, transfer_id: &str, now: jiff::Timestamp) -> Option<i64> {
-    rails_compat::signed_id::verify(secrets, "User", transfer_id, Some("transfer"), now)
+/// `User.active.find_by_transfer_id(id)`
+pub fn active_user_by_transfer_id(
+    conn: &Connection,
+    secrets: &Secrets,
+    transfer_id: &str,
+    now: jiff::Timestamp,
+) -> campfire_db::Result<Option<User>> {
+    let Some((id, salt)) = TRANSFER.verify(secrets, transfer_id, now) else { return Ok(None) };
+    Ok(User::find_by_id(conn, id)?.filter(|user| user.is_active() && salt == json!(user.password_salt_suffix())))
 }
 
 /// `User.from_avatar_token(sid)`'s verification half (`find_signed!(sid, purpose: :avatar)`).
@@ -48,6 +62,12 @@ pub fn attachable_sgid(secrets: &Secrets, user_id: i64) -> String {
 pub fn fresh_account_logo_path(account: Option<&Account>, size: Option<&str>) -> String {
     let v = account.map(|account| to_fs_number(account.updated_at.jiff()));
     campfire_routes::fresh_account_logo(v.as_deref(), size)
+}
+
+/// `fresh_custom_styles_path`, when the account has custom styles.
+pub fn fresh_custom_styles_path(account: &Account) -> Option<String> {
+    let styles = account.custom_styles.as_deref().filter(|styles| !styles.trim().is_empty());
+    styles.map(|_| campfire_routes::fresh_custom_styles(&epoch_string(account.updated_at.jiff())))
 }
 
 /// `platform` as the views see it (`ApplicationPlatform.new(request.user_agent)`).
@@ -221,12 +241,11 @@ fn direct_placeholder_users(conn: &Connection, secrets: &Secrets, user: &User) -
 
 // --- Account ---------------------------------------------------------------------------------------
 
-/// AccountsController#account_users: `User.where(status: [ :active, :banned ])` for
-/// administrators, `User.active` otherwise; `.ordered.without_bots`.
-pub fn account_users(conn: &Connection, can_administer: bool) -> campfire_db::Result<Vec<User>> {
+/// `User.visible_to(Current.user).ordered` with a role: administrators also see banned users.
+pub fn account_users(conn: &Connection, can_administer: bool, role: Role) -> campfire_db::Result<Vec<User>> {
     let status = if can_administer { r#""users"."status" IN (0, 2)"# } else { r#""users"."status" = 0"# };
-    let sql = format!(r#"{} WHERE {status} AND "users"."role" != 2 ORDER BY LOWER(name)"#, User::SELECT);
-    User::find_by_sql(conn, &sql, [])
+    let sql = format!(r#"{} WHERE {status} AND "users"."role" = ? ORDER BY LOWER(name)"#, User::SELECT);
+    User::find_by_sql(conn, &sql, [role])
 }
 
 /// A bot row for `accounts/bots/_bot`: its key and `bot.rooms.without_directs.ordered`.

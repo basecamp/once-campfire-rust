@@ -76,6 +76,11 @@ pub fn current_session(c: &Ctx) -> Option<&Session> {
     c.current::<CurrentSession>().map(|current| &current.0)
 }
 
+/// `Current.session` where a before-action guarantees one: signed in, and not with a bot key.
+pub fn require_current_session(c: &Ctx) -> Result<&Session> {
+    current_session(c).ok_or_else(|| Error::internal(anyhow::anyhow!("no Current.session")))
+}
+
 /// `signed_in?`
 pub fn signed_in(c: &Ctx) -> bool {
     current_user(c).is_some()
@@ -221,14 +226,14 @@ pub async fn restore_authentication(c: &mut Ctx) -> Result<bool> {
     }
 }
 
-/// `bot_authentication`: `params[:bot_key].present?` and a matching active bot.
+/// `bot_authentication`: an active bot's key in the `Authorization` header or in the path.
+/// Services that can only be given a URL may still send a bearer token of their own, so a header
+/// that isn't a bot's key leaves the path's to try.
 pub async fn bot_authentication(c: &mut Ctx) -> Result<bool> {
-    let Some(param) = c.params.get("bot_key").filter(|p| p.is_present()) else { return Ok(false) };
-    // `params[:bot_key].strip` raises NoMethodError for a hash or array.
-    let Some(bot_key) = param.as_str().map(|key| ruby_compat::strip(key).to_string()) else {
-        return Err(Error::internal(anyhow::anyhow!("undefined method 'strip' for bot_key")));
+    let bot = match authenticate_bot_by_header(c).await? {
+        Some(bot) => Some(bot),
+        None => authenticate_bot_by_path(c).await?,
     };
-    let bot = c.app().read(move |conn| User::authenticate_bot(conn, &bot_key)).await?;
     match bot {
         Some(bot) => {
             c.set_current(CurrentUser(bot));
@@ -237,6 +242,33 @@ pub async fn bot_authentication(c: &mut Ctx) -> Result<bool> {
         }
         None => Ok(false),
     }
+}
+
+async fn authenticate_bot_by_header(c: &Ctx) -> Result<Option<User>> {
+    let Some(token) = c.request.header("authorization").and_then(http_token) else { return Ok(None) };
+    let bot_key = ruby_compat::strip(token).to_string();
+    c.app().read(move |conn| User::authenticate_bot(conn, &bot_key)).await
+}
+
+async fn authenticate_bot_by_path(c: &Ctx) -> Result<Option<User>> {
+    let Some(param) = c.params.get("bot_key").filter(|p| p.is_present()) else { return Ok(None) };
+    // `params[:bot_key].strip` raises NoMethodError for a hash or array.
+    let Some(bot_key) = param.as_str().map(|key| ruby_compat::strip(key).to_string()) else {
+        return Err(Error::internal(anyhow::anyhow!("undefined method 'strip' for bot_key")));
+    };
+    c.app().read(move |conn| User::authenticate_bot(conn, &bot_key)).await
+}
+
+/// `authenticate_with_http_token`'s token: `Bearer abc`, or `Token token="abc", other="x"`.
+fn http_token(authorization: &str) -> Option<&str> {
+    let credentials = authorization.strip_prefix("Bearer").or_else(|| authorization.strip_prefix("Token"))?;
+    if !credentials.starts_with([' ', '\t']) {
+        return None;
+    }
+    let token = credentials.split([',', ';', '\t']).map(str::trim).find(|part| !part.is_empty())?;
+    let token = token.strip_prefix("token=").unwrap_or(token);
+    let token = token.strip_prefix('"').unwrap_or(token);
+    Some(token.strip_suffix('"').unwrap_or(token)).filter(|token| !token.is_empty())
 }
 
 /// `request_authentication`: remember where we were, then off to sign in.
@@ -275,12 +307,11 @@ pub async fn authenticate_by(c: &Ctx, email_address: String, password: String) -
 }
 
 /// `start_new_session_for(user)`. `None`, and nobody signed in, when the user stopped being
-/// active after the caller looked them up.
+/// active, or changed their password, after the caller looked them up.
 pub async fn start_new_session_for(c: &mut Ctx, user: User) -> Result<Option<Session>> {
     let (user_agent, ip) = (c.request.user_agent().map(str::to_string), c.request.remote_ip()?.to_string());
-    let user_id = user.id;
-    let started = c.app().write(move |tx| Session::start(tx, user_id, user_agent.as_deref(), Some(&ip))).await?;
-    let Some(session) = started else { return Ok(None) };
+    let (session, user) = c.app().write(move |tx| Ok((Session::start(tx, &user, user_agent.as_deref(), Some(&ip))?, user))).await?;
+    let Some(session) = session else { return Ok(None) };
     authenticated_as(c, session.clone(), Some(user), true).await?;
     Ok(Some(session))
 }

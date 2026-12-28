@@ -216,6 +216,14 @@ async fn run_script(target: &Target, expected: Option<&[Exchange]>) -> Vec<Excha
     exchanges
 }
 
+/// A read or unread notice without its time, which the recorded reference doesn't send.
+fn without_time(frame: &str) -> String {
+    match frame.split_once(r#","at":"#) {
+        Some((notice, _)) if notice.contains("ReadRoomsChannel") || notice.contains("UnreadRoomsChannel") => format!("{notice}}}}}"),
+        _ => frame.to_string(),
+    }
+}
+
 /// Frames until the socket has sent `at_least` of them and then been quiet for a moment. Reading
 /// on after a close frame sends the client's half of the close handshake.
 async fn collect(ws: &mut Socket, quiet: Duration, at_least: usize) -> Vec<String> {
@@ -225,7 +233,7 @@ async fn collect(ws: &mut Socket, quiet: Duration, at_least: usize) -> Vec<Strin
         let Ok(message) = tokio::time::timeout(wait, ws.next()).await else { break };
         match message {
             Some(Ok(WsMessage::Text(text))) if text.starts_with(r#"{"type":"ping""#) => {}
-            Some(Ok(WsMessage::Text(text))) => frames.push(text.to_string()),
+            Some(Ok(WsMessage::Text(text))) => frames.push(without_time(&text)),
             Some(Ok(WsMessage::Close(frame))) => {
                 frames.push(format!("close {:?}", frame.map(|f| (u16::from(f.code), f.reason.to_string()))));
             }
@@ -252,12 +260,13 @@ async fn trigger(target: &Target, event: &str, args: &[String]) {
     let app = target.rust.as_ref().unwrap();
     let ids: Vec<i64> = args.iter().map(|a| a.parse().unwrap()).collect();
     let broadcasts = app.broadcasts.clone();
+    let now = app.db.env().now();
     match event {
         "unread" => app
             .db
             .read(move |conn| {
                 let message = Message::find(conn, ids[0])?;
-                broadcasts.unread_room(conn, &Room::find(conn, message.room_id)?)
+                broadcasts.unread_room(conn, &Room::find(conn, message.room_id)?, &message, now)
             })
             .await
             .unwrap(),
@@ -381,9 +390,27 @@ async fn record_reference() {
     std::fs::write(repo_root().join(GOLDEN), serde_json::to_string_pretty(&recording).unwrap() + "\n").unwrap();
 }
 
+/// The recorded frames name a message's elements after its `client_message_id`, ours after its id
+/// (README, Known differences).
+fn name_messages_by_record(golden: &mut Recording) {
+    let names: Vec<(String, String)> = golden.fixtures.rows["messages"]
+        .iter()
+        .map(|row| {
+            let client_message_id = row["client_message_id"].as_str().unwrap();
+            (format!(r#"message_{client_message_id}\""#), format!(r#"message_{}\""#, row["id"]))
+        })
+        .collect();
+    for frame in golden.steps.iter_mut().flat_map(|exchange| exchange.frames.values_mut()).flatten() {
+        for (reference, ours) in &names {
+            *frame = frame.replace(reference, ours);
+        }
+    }
+}
+
 #[tokio::test]
 async fn replays_reference_frames() {
-    let golden: Recording = serde_json::from_str(&std::fs::read_to_string(repo_root().join(GOLDEN)).unwrap()).unwrap();
+    let mut golden: Recording = serde_json::from_str(&std::fs::read_to_string(repo_root().join(GOLDEN)).unwrap()).unwrap();
+    name_messages_by_record(&mut golden);
     let dir = tempfile::tempdir().unwrap();
     let target = start_rust(&golden.fixtures, dir.path()).await;
     let actual = sorted(&run_script(&target, Some(&golden.steps)).await);

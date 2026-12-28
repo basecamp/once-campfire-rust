@@ -105,6 +105,9 @@ jobs:
           node verification/test/editor-preservation.mjs crates/assets/overrides/controllers/rooms_list_controller.js
           node verification/test/autocomplete-json.mjs crates/assets/overrides/lib/autocomplete/base_autocomplete_handler.js
 
+      - name: Test frontend overrides
+        run: node --test crates/assets/test/*.test.mjs
+
   # Dependencies declared but not used (cargo-shear reads the source; no build). Crates it can't
   # see through, like the assets build script's `#[path]` modules, are listed under
   # [package.metadata.cargo-shear] in their manifests.

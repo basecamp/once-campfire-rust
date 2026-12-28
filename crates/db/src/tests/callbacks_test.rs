@@ -11,7 +11,7 @@ fn fts_body(t: &TestDb, message_id: i64) -> Option<String> {
 }
 
 #[test]
-fn creating_a_message_touches_the_room_marks_disconnected_members_unread_and_indexes_after_commit() {
+fn creating_a_message_touches_the_room_marks_disconnected_members_unread_and_indexes() {
     let t = TestDb::new();
     t.write(|tx| Membership::find(tx.conn(), id("jz_designers"))?.connected(tx));
     let room_before = t.read(|c| Room::find(c, id("designers")));
@@ -71,6 +71,16 @@ fn rolled_back_writes_emit_nothing_after_commit() {
 }
 
 #[test]
+fn a_message_that_cant_be_indexed_isnt_saved() {
+    let t = TestDb::new();
+    t.write(|tx| Ok(tx.conn().execute_batch("DROP TABLE message_search_index")?));
+    let attributes = NewMessage { room_id: id("designers"), creator_id: id("david"), body: Some("x".into()), ..Default::default() };
+    assert!(t.try_write(move |tx| Message::create(tx, attributes)).is_err());
+    assert!(t.events().is_empty());
+    assert_eq!(t.read(Message::count), 13);
+}
+
+#[test]
 fn boosting_touches_the_message_and_room_and_reindexes() {
     let t = TestDb::new();
     let first = t.read(|c| Message::find(c, id("first")));
@@ -102,7 +112,7 @@ fn boosts_are_ordered_by_creation() {
 fn session_start_and_resume() {
     let t = TestDb::new();
     let david = id("david");
-    let session = t.write(move |tx| Session::start(tx, david, Some("ua"), Some("1.2.3.4"))).unwrap();
+    let session = t.write(move |tx| Session::start(tx, &crate::User::find(tx.conn(), david)?, Some("ua"), Some("1.2.3.4"))).unwrap();
     assert_eq!(session.token.len(), 24);
     assert!(session.token.chars().all(|c| c.is_ascii_alphanumeric() && !"0OIl".contains(c)));
     assert_eq!(t.read(|c| Session::find_by_token(c, &session.token)).unwrap().id, session.id);

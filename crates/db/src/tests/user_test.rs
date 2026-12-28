@@ -132,6 +132,27 @@ fn create_bot_with_webhook() {
 }
 
 #[test]
+fn create_bot_without_a_webhook_when_its_url_is_blank() {
+    let t = TestDb::new();
+    for url in ["", " \n"] {
+        let bot = t.write(move |tx| User::create_bot(tx, "Bender", Some(url)));
+        assert!(t.read(|c| Webhook::find_by_user(c, bot.id)).is_none(), "{url:?}");
+    }
+}
+
+#[test]
+fn a_webhook_with_an_empty_url_gets_nothing_delivered() {
+    let t = TestDb::new();
+    let bot = t.write(|tx| {
+        let bot = User::create_bot(tx, "Bender", None)?;
+        Webhook::create(tx, bot.id, Some(""))?;
+        Ok(bot)
+    });
+    t.write(move |tx| bot.deliver_webhook_later(tx, id("first")));
+    assert_eq!(t.events(), vec![]);
+}
+
+#[test]
 fn reset_bot_key() {
     let t = TestDb::new();
     let bot = t.write(|tx| User::create_bot(tx, "Bender", None));
@@ -173,12 +194,12 @@ fn webhook_payload() {
     let t = TestDb::new();
     let message = t.read(|c| Message::find(c, id("first")));
     let webhook = t.read(|c| Ok(Webhook::find_by_user(c, id("bender"))?.unwrap()));
-    let payload = t.read(|c| webhook.payload(c, &BasicRichText, &message, "/rooms/1/bot/key/messages", "/rooms/1/@2"));
+    let payload = t.read(|c| webhook.payload(c, &BasicRichText, &message, "/rooms/1/key/messages", "/rooms/1/bot/messages", "/rooms/1/@2"));
     let (jason, designers) = (id("jason"), id("designers"));
     assert_eq!(
         payload,
         format!(
-            r#"{{"user":{{"id":{jason},"name":"Jason"}},"room":{{"id":{designers},"name":"Designers","path":"/rooms/1/bot/key/messages"}},"message":{{"id":{},"body":{{"html":"First post!","plain":"First post!"}},"path":"/rooms/1/@2"}}}}"#,
+            r#"{{"user":{{"id":{jason},"name":"Jason"}},"room":{{"id":{designers},"name":"Designers","path":"/rooms/1/key/messages","api_path":"/rooms/1/bot/messages"}},"message":{{"id":{},"body":{{"html":"First post!","plain":"First post!"}},"path":"/rooms/1/@2"}}}}"#,
             message.id
         )
     );
@@ -199,11 +220,11 @@ fn webhook_payload_escapes_html_entities() {
     });
     let message = t.read(|c| Message::find(c, first));
     let webhook = t.read(|c| Ok(Webhook::find_by_user(c, id("bender"))?.unwrap()));
-    let payload = t.read(|c| webhook.payload(c, &BasicRichText, &message, "/rooms/1/bot/key/messages", "/rooms/1/@2"));
+    let payload = t.read(|c| webhook.payload(c, &BasicRichText, &message, "/rooms/1/key/messages", "/rooms/1/bot/messages", "/rooms/1/@2"));
     assert_eq!(
         payload,
         format!(
-            r#"{{"user":{{"id":{},"name":"Jason"}},"room":{{"id":{designers},"name":null,"path":"/rooms/1/bot/key/messages"}},"message":{{"id":{first},"body":{{"html":"\u003cp\u003eTom \u0026 Jerry\u003c/p\u003e","plain":"Tom \u0026 Jerry"}},"path":"/rooms/1/@2"}}}}"#,
+            r#"{{"user":{{"id":{},"name":"Jason"}},"room":{{"id":{designers},"name":null,"path":"/rooms/1/key/messages","api_path":"/rooms/1/bot/messages"}},"message":{{"id":{first},"body":{{"html":"\u003cp\u003eTom \u0026 Jerry\u003c/p\u003e","plain":"Tom \u0026 Jerry"}},"path":"/rooms/1/@2"}}}}"#,
             id("jason")
         )
     );
@@ -233,9 +254,9 @@ fn ban_creates_bans_from_session_ips_and_removes_sessions() {
     let t = TestDb::new();
     let kevin = id("kevin");
     t.write(move |tx| {
-        Session::start(tx, kevin, Some("ua"), Some("8.8.8.8"))?;
-        Session::start(tx, kevin, Some("ua"), Some("8.8.8.8"))?;
-        Session::start(tx, kevin, Some("ua"), Some(""))?;
+        Session::start(tx, &User::find(tx.conn(), kevin)?, Some("ua"), Some("8.8.8.8"))?;
+        Session::start(tx, &User::find(tx.conn(), kevin)?, Some("ua"), Some("8.8.8.8"))?;
+        Session::start(tx, &User::find(tx.conn(), kevin)?, Some("ua"), Some(""))?;
         Ok(())
     });
     t.sink.take();
@@ -256,10 +277,38 @@ fn ban_creates_bans_from_session_ips_and_removes_sessions() {
 }
 
 #[test]
-fn ban_rejects_private_session_ips() {
+fn ban_skips_private_session_ips() {
     let t = TestDb::new();
     let kevin = id("kevin");
-    t.write(move |tx| Session::start(tx, kevin, None, Some("192.168.1.1")).map(|_| ()));
+    t.write(move |tx| {
+        for ip in ["192.168.1.1", "::ffff:192.168.1.20", "127.0.0.1", "203.0.113.1"] {
+            Session::start(tx, &User::find(tx.conn(), kevin)?, None, Some(ip))?;
+        }
+        Ok(())
+    });
+    let mut user = user(&t, "kevin");
+    t.write(move |tx| user.ban(tx));
+    assert_eq!(t.read(|c| User::find(c, kevin)).status, Status::Banned);
+    assert_eq!(t.read(|c| Session::count_for_user(c, kevin)), 0);
+    assert_eq!(t.read(|c| Ban::for_user(c, kevin)).iter().map(|b| b.ip_address.clone()).collect::<Vec<_>>(), ["203.0.113.1"]);
+}
+
+#[test]
+fn ban_someone_who_only_signed_in_from_private_ips() {
+    let t = TestDb::new();
+    let kevin = id("kevin");
+    t.write(move |tx| Session::start(tx, &User::find(tx.conn(), kevin)?, None, Some("192.168.1.1")).map(|_| ()));
+    let mut user = user(&t, "kevin");
+    t.write(move |tx| user.ban(tx));
+    assert_eq!(t.read(|c| User::find(c, kevin)).status, Status::Banned);
+    assert!(t.read(|c| Ban::for_user(c, kevin)).is_empty());
+}
+
+#[test]
+fn ban_fails_on_a_session_ip_that_isnt_one() {
+    let t = TestDb::new();
+    let kevin = id("kevin");
+    t.write(move |tx| Session::start(tx, &User::find(tx.conn(), kevin)?, None, Some("not an address")).map(|_| ()));
     let mut user = user(&t, "kevin");
     assert!(t.try_write(move |tx| user.ban(tx)).is_err());
     assert_eq!(t.read(|c| User::find(c, kevin)).status, Status::Active, "rolled back");
@@ -289,11 +338,55 @@ fn only_an_active_user_gets_a_new_session() {
         let t = TestDb::new();
         let kevin = with_status(&t, "kevin", status);
 
-        let session = t.write(move |tx| Session::start(tx, kevin, Some("ua"), Some("8.8.8.8")));
+        let session = t.write(move |tx| Session::start(tx, &User::find(tx.conn(), kevin)?, Some("ua"), Some("8.8.8.8")));
 
         assert_eq!(session, None, "{status:?}");
         assert_eq!(t.read(|c| Session::count_for_user(c, kevin)), 0, "{status:?}");
     }
+}
+
+fn change_password(t: &TestDb, label: &str) {
+    let mut user = user(t, label);
+    let digest = PasswordDigest::create(&crate::sql::uuid(), 4).unwrap();
+    t.write(move |tx| user.update(tx, UserChanges { password_digest: Some(digest), ..Default::default() }));
+}
+
+#[test]
+fn a_new_password_ends_sessions_and_push_subscriptions() {
+    let t = TestDb::new();
+    let (kevin, david) = (id("kevin"), id("david"));
+    t.write(move |tx| {
+        for user_id in [kevin, kevin, david] {
+            Session::start(tx, &User::find(tx.conn(), user_id)?, Some("ua"), Some("8.8.8.8"))?;
+        }
+        Ok(())
+    });
+    let counts = |t: &TestDb, user: i64| t.read(|c| Ok((Session::count_for_user(c, user)?, PushSubscription::for_user(c, user)?.len())));
+    let davids = counts(&t, david);
+    let kevins = counts(&t, kevin);
+    assert!(kevins.0 >= 2 && kevins.1 > 0, "{kevins:?}");
+    t.sink.take();
+
+    let mut user = user(&t, "kevin");
+    t.write(move |tx| user.update(tx, UserChanges { name: Some("Kev".into()), ..Default::default() }));
+    assert_eq!(counts(&t, kevin), kevins, "only a new password signs out");
+    assert_eq!(t.events(), vec![]);
+
+    change_password(&t, "kevin");
+    assert_eq!(counts(&t, kevin), (0, 0));
+    assert_eq!(counts(&t, david), davids);
+    assert_eq!(t.events(), vec![Event::DisconnectUser { user_id: kevin, reconnect: true }]);
+}
+
+#[test]
+fn no_new_session_for_a_password_that_changed_after_it_was_checked() {
+    let t = TestDb::new();
+    let checked = user(&t, "kevin");
+    change_password(&t, "kevin");
+
+    assert_eq!(t.write(move |tx| Session::start(tx, &checked, Some("ua"), Some("8.8.8.8"))), None);
+    let current = user(&t, "kevin");
+    assert!(t.write(move |tx| Session::start(tx, &current, Some("ua"), Some("8.8.8.8"))).is_some());
 }
 
 #[test]
@@ -301,7 +394,7 @@ fn a_session_is_found_by_token_only_while_its_user_is_active() {
     for status in [Status::Banned, Status::Deactivated] {
         let t = TestDb::new();
         let kevin = id("kevin");
-        let session = t.write(move |tx| Session::start(tx, kevin, Some("ua"), Some("8.8.8.8"))).unwrap();
+        let session = t.write(move |tx| Session::start(tx, &User::find(tx.conn(), kevin)?, Some("ua"), Some("8.8.8.8"))).unwrap();
         assert!(t.read(|c| Session::find_by_token(c, &session.token)).is_some());
 
         with_status(&t, "kevin", status);

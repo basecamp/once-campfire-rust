@@ -11,6 +11,8 @@
 //! that list, never by position over `*`.
 
 use rails_compat::clock::Clock;
+use rusqlite::functions::FunctionFlags;
+use rusqlite::types::ValueRef;
 use rusqlite::{Connection, OptionalExtension, params};
 
 use crate::error::{Error, Result};
@@ -41,7 +43,7 @@ pub const MIGRATION_VERSIONS: &[&str] = &[
 /// SHA1 of `reference/db/schema.rb`, which `db:schema:load` records in `ar_internal_metadata`.
 pub const SCHEMA_SHA1: &str = "f75da8dad38bfb179ffd757bd7a7c2b3f818bc29";
 
-/// Indexes this app adds to the Rails schema, created on boot when missing (new and existing
+/// What this app adds to the Rails schema, created on boot when missing (new and existing
 /// databases alike). Additive only, so the database still works with the Rails image.
 pub const ADDITIONS: &[&str] = &[
     // A room's messages are paged by `created_at` (`last_page`, `page_before`, `page_after`), and
@@ -52,6 +54,9 @@ pub const ADDITIONS: &[&str] = &[
     // usually a handful, and with nothing on `updated_at` it walked the whole room by `created_at`
     // looking for them: 200 ms at 1M messages, against under 1 ms with this index.
     r#"CREATE INDEX IF NOT EXISTS "index_messages_on_room_id_and_updated_at" ON "messages" ("room_id", "updated_at")"#,
+    // The rooms whose messages a job is deleting (`Room::destroy_later`). Jobs are kept in memory,
+    // so the next boot starts again from here the ones that didn't finish.
+    r#"CREATE TABLE IF NOT EXISTS "deleted_rooms" ("room_id" integer NOT NULL PRIMARY KEY)"#,
 ];
 
 /// `timeout: 5000` in `config/database.yml`.
@@ -66,6 +71,27 @@ pub fn configure_connection(conn: &Connection) -> Result<()> {
     conn.pragma_update(None, "synchronous", "normal")?;
     conn.pragma_update(None, "journal_size_limit", 67_108_864)?;
     conn.pragma_update(None, "cache_size", 2000)?;
+    add_unicode_casefold(conn)?;
+    Ok(())
+}
+
+/// `unicode_casefold(text)`, as current Campfire adds to every connection: SQLite only knows the
+/// case of ASCII letters, in `LIKE` as in `LOWER()`, so "иг" doesn't match "Игорь". Uppercasing
+/// in between also matches "strasse" to "Straße", as Unicode's case folding does, and lowercasing first
+/// matches both to "STRAẞE".
+fn add_unicode_casefold(conn: &Connection) -> Result<()> {
+    let flags = FunctionFlags::SQLITE_UTF8 | FunctionFlags::SQLITE_DETERMINISTIC;
+    conn.create_scalar_function("unicode_casefold", 1, flags, |context| {
+        Ok(match context.get_raw(0) {
+            ValueRef::Text(text) => {
+                let text = String::from_utf8_lossy(text);
+                Some(
+                    text.chars().flat_map(char::to_lowercase).flat_map(char::to_uppercase).flat_map(char::to_lowercase).collect::<String>(),
+                )
+            }
+            _ => None,
+        })
+    })?;
     Ok(())
 }
 
@@ -240,5 +266,17 @@ mod tests {
         prepare(&mut conn, "production", &SystemClock).unwrap();
         conn.execute("DELETE FROM schema_migrations WHERE version = '20251212154340'", []).unwrap();
         assert!(prepare(&mut conn, "production", &SystemClock).is_err());
+    }
+
+    #[test]
+    fn unicode_casefold_folds_every_script() {
+        let conn = Connection::open_in_memory().unwrap();
+        add_unicode_casefold(&conn).unwrap();
+        let fold =
+            |sql: &str| conn.query_row(&format!("SELECT unicode_casefold({sql})"), [], |row| row.get::<_, Option<String>>(0)).unwrap();
+        assert_eq!(fold("'ИГОРЬ ÉMILE ΩMEGA ΣΟΦΟΣ'").as_deref(), Some("игорь émile ωmega σοφοσ"));
+        assert_eq!(fold("'Straße STRAẞE STRASSE'").as_deref(), Some("strasse strasse strasse"));
+        assert_eq!(fold("CAST(x'41ff42' AS TEXT)").as_deref(), Some("a\u{fffd}b"));
+        assert_eq!(fold("NULL"), None);
     }
 }

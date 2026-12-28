@@ -36,7 +36,9 @@ async fn message_broadcasts() {
     let message = app.message("second").await;
 
     let (broadcasts, room, m) = (app.broadcasts.clone(), designers.clone(), message.clone());
-    app.db.read(move |conn| broadcasts.message_create(conn, &room, &m, &FakePartials)).await.unwrap();
+    let now = app.now();
+    app.membership_unread("designers", "kevin", Some(now)).await;
+    app.db.read(move |conn| broadcasts.message_create(conn, &room, &m, now, &FakePartials)).await.unwrap();
     // Independent subscriptions are polled in no set order.
     let mut received = vec![kevin.next_text().await, kevin.next_text().await];
     received.sort();
@@ -44,11 +46,11 @@ async fn message_broadcasts() {
         delivery(
             &messages,
             &html_json(&format!(
-                r#"<turbo-stream action="append" target="messages_rooms_closed_{}"><template><div id="message_0002">message {}</div></template></turbo-stream>"#,
+                r#"<turbo-stream action="append" target="messages_rooms_closed_{0}"><template><div id="message_{1}">message {1}</div></template></turbo-stream>"#,
                 designers.id, message.id
             )),
         ),
-        delivery(&unreads, &format!(r#"{{"roomId":{}}}"#, designers.id)),
+        delivery(&unreads, &format!(r#"{{"roomId":{},"at":{:?}}}"#, designers.id, message.created_at.to_f())),
     ];
     expected.sort();
     assert_eq!(received, expected);
@@ -57,13 +59,16 @@ async fn message_broadcasts() {
     assert_eq!(
         turbo_stream(&kevin.next_text().await),
         format!(
-            r#"<turbo-stream maintain_scroll="true" action="replace" target="presentation_message_0002"><template><div>presentation {} & more</div></template></turbo-stream>"#,
+            r#"<turbo-stream maintain_scroll="true" action="replace" target="presentation_message_{0}"><template><div>presentation {0} & more</div></template></turbo-stream>"#,
             message.id
         )
     );
 
     app.broadcasts.message_remove(&designers, &message);
-    assert_eq!(turbo_stream(&kevin.next_text().await), r#"<turbo-stream action="remove" target="message_0002"></turbo-stream>"#);
+    assert_eq!(
+        turbo_stream(&kevin.next_text().await),
+        format!(r#"<turbo-stream action="remove" target="message_{}"></turbo-stream>"#, message.id)
+    );
     kevin.assert_silent().await;
 }
 
@@ -80,8 +85,8 @@ async fn boost_broadcasts() {
     assert_eq!(
         turbo_stream(&kevin.next_text().await),
         format!(
-            r#"<turbo-stream maintain_scroll="true" action="append" target="boosts_message_0001"><template><div>boost {}</div></template></turbo-stream>"#,
-            boost.id
+            r#"<turbo-stream maintain_scroll="true" action="append" target="boosts_message_{}"><template><div>boost {}</div></template></turbo-stream>"#,
+            message.id, boost.id
         )
     );
 
@@ -216,7 +221,7 @@ async fn broadcast_frames_use_active_support_json_escaping() {
         delivery(
             &channel,
             &html_json(&format!(
-                r#"<turbo-stream maintain_scroll="true" action="replace" target="presentation_message_0001"><template><div>presentation {} & more</div></template></turbo-stream>"#,
+                r#"<turbo-stream maintain_scroll="true" action="replace" target="presentation_message_{0}"><template><div>presentation {0} & more</div></template></turbo-stream>"#,
                 message.id
             ))
         )

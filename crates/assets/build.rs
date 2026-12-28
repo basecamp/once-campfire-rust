@@ -104,7 +104,12 @@ fn main() {
     code.push_str("];\n");
 
     writeln!(code, "pub(crate) static MANIFEST_JSON: &str = {manifest_json:?};").unwrap();
-    writeln!(code, "pub(crate) static IMPORTMAP_TAGS: &str = {:?};", importmap_tags(&load_path, &entries, &rails_root)).unwrap();
+    writeln!(
+        code,
+        "pub(crate) static IMPORTMAP_TAGS: &str = {:?};",
+        importmap_tags(&load_path, &entries, &rails_root, &crate_dir.join("overrides"))
+    )
+    .unwrap();
     writeln!(code, "pub(crate) static BUILT_AT: &str = {:?};", httpdate(build_time())).unwrap();
 
     fs::write(out_dir.join("embedded.rs"), code).unwrap();
@@ -141,9 +146,9 @@ fn assets_version(rails_root: &Path) -> String {
 
 /// Importmap::ImportmapTagsHelper#javascript_importmap_tags for the "application" entry point,
 /// with no CSP nonce (the reference configures no content security policy).
-fn importmap_tags(load_path: &propshaft::LoadPath, entries: &[(String, String, String)], rails_root: &Path) -> String {
+fn importmap_tags(load_path: &propshaft::LoadPath, entries: &[(String, String, String)], rails_root: &Path, overrides: &Path) -> String {
     let resolve = |path: &str| load_path.find(path).map(|index| format!("{PREFIX}/{}", entries[index].1));
-    let pins = importmap::expand(&rails_root.join("config/importmap.rb"), rails_root);
+    let pins = importmap::expand(&rails_root.join("config/importmap.rb"), rails_root, overrides);
 
     // Missing assets are skipped (Propshaft::MissingAssetError is a rescuable asset error).
     let imports: Vec<(String, String)> = pins.iter().filter_map(|pin| Some((pin.name.clone(), resolve(&pin.path)?))).collect();

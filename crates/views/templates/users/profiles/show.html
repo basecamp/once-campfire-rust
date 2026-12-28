@@ -59,6 +59,15 @@
       </div>
 
       <div class="flex align-center gap">
+        {{ h::translation_button(ctx, "current_password") }}
+
+        <label class="flex align-center gap flex-item-grow input input--actor">
+          {{ form.password_field("password_challenge", h::attrs().class("input txt-large").autocomplete("current-password").placeholder("Current password").required(false).maxlength(72)) }}
+          {{ h::image_tag(ctx, "password.svg", h::attrs().aria_hidden().size(24).class("colorize--black")) }}
+        </label>
+      </div>
+
+      <div class="flex align-center gap">
         {{ h::translation_button(ctx, "update_password") }}
 
         <label class="flex align-center gap flex-item-grow input input--actor">

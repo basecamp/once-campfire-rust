@@ -28,7 +28,7 @@ pub struct PushSubscription {
 
 /// How long a payload's title and body may be, counted as the bytes they take in the JSON
 /// message. An encrypted Web Push record holds at most 4096 bytes: 4078 of JSON once the padding
-/// and tag are in, and the icon, path and badge take under 150 of that.
+/// and tag are in, and the icon, path, badge, room and time take under 250 of that.
 pub const MAX_PAYLOAD_TITLE_BYTES: usize = 256;
 pub const MAX_PAYLOAD_BODY_BYTES: usize = 3072;
 
@@ -38,6 +38,10 @@ pub struct PushPayload {
     pub title: String,
     pub body: String,
     pub path: String,
+    /// The room, and when the message was posted, as current Rails: a page closes the
+    /// notifications of a room that's read by these.
+    pub room_id: i64,
+    pub at: Timestamp,
 }
 
 impl PushSubscription {
@@ -175,20 +179,23 @@ impl PushSubscription {
             title: truncate_json_string(title, MAX_PAYLOAD_TITLE_BYTES),
             body: truncate_json_string(body, MAX_PAYLOAD_BODY_BYTES),
             path,
+            room_id: room.id,
+            at: message.created_at,
         })
     }
 
-    /// `push_subscriptions_for_users_involved_in_everything`
+    /// `push_subscriptions_for_users_involved_in_everything`, for active users only: a ban keeps a
+    /// user's subscriptions, so that lifting it brings their notifications back.
     pub fn for_users_involved_in_everything(conn: &Connection, room_id: i64, creator_id: i64, now: Timestamp) -> Result<Vec<Self>> {
         query_all(
             conn,
-            r#"SELECT "push_subscriptions".* FROM "push_subscriptions" INNER JOIN "users" ON "users"."id" = "push_subscriptions"."user_id" INNER JOIN "memberships" ON "memberships"."user_id" = "users"."id" WHERE ("memberships"."connected_at" IS NULL OR "memberships"."connected_at" < ?) AND "memberships"."room_id" = ? AND "memberships"."user_id" != ? AND "memberships"."involvement" = 'everything'"#,
+            r#"SELECT "push_subscriptions".* FROM "push_subscriptions" INNER JOIN "users" ON "users"."id" = "push_subscriptions"."user_id" INNER JOIN "memberships" ON "memberships"."user_id" = "users"."id" WHERE "users"."status" = 0 AND ("memberships"."connected_at" IS NULL OR "memberships"."connected_at" < ?) AND "memberships"."room_id" = ? AND "memberships"."user_id" != ? AND "memberships"."involvement" = 'everything'"#,
             params![Membership::connection_cutoff(now), room_id, creator_id],
             Self::from_row,
         )
     }
 
-    /// `push_subscriptions_for_mentionable_users(message.mentionees)`
+    /// `push_subscriptions_for_mentionable_users(message.mentionees)`, for active users only.
     pub fn for_mentioned_users(
         conn: &Connection,
         room_id: i64,
@@ -200,7 +207,7 @@ impl PushSubscription {
             return Ok(Vec::new());
         }
         let sql = format!(
-            r#"SELECT "push_subscriptions".* FROM "push_subscriptions" INNER JOIN "users" ON "users"."id" = "push_subscriptions"."user_id" INNER JOIN "memberships" ON "memberships"."user_id" = "users"."id" WHERE ("memberships"."connected_at" IS NULL OR "memberships"."connected_at" < ?) AND "memberships"."room_id" = ? AND "memberships"."user_id" != ? AND "memberships"."involvement" = 'mentions' AND "push_subscriptions"."user_id" IN ({})"#,
+            r#"SELECT "push_subscriptions".* FROM "push_subscriptions" INNER JOIN "users" ON "users"."id" = "push_subscriptions"."user_id" INNER JOIN "memberships" ON "memberships"."user_id" = "users"."id" WHERE "users"."status" = 0 AND ("memberships"."connected_at" IS NULL OR "memberships"."connected_at" < ?) AND "memberships"."room_id" = ? AND "memberships"."user_id" != ? AND "memberships"."involvement" = 'mentions' AND "push_subscriptions"."user_id" IN ({})"#,
             placeholders(mentionee_ids.len())
         );
         let mut values: Vec<rusqlite::types::Value> =

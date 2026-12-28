@@ -6,7 +6,7 @@ pub mod join_codes;
 pub mod logos;
 pub mod users;
 
-use campfire_db::Account;
+use campfire_db::{Account, Role, User};
 use campfire_kit::params::Permit;
 use campfire_kit::{Ctx, Error, Param, Redirect, Result, StatusCode, format};
 use campfire_views::accounts;
@@ -18,21 +18,27 @@ use crate::app::AppCtx;
 use crate::concerns::{self, Before, current_user};
 use crate::controllers::presenters::page::framed_page;
 
-/// `set_page_and_extract_portion_from users, per_page: 500`
+/// `set_page_and_extract_portion_from users.member, per_page: 500`
 const PER_PAGE: &[i64] = &[500];
 
-/// Everyone, administrators first; the page only decides whether a next-page loader follows.
+/// Every administrator, then a page of members; `accounts/users` lists the pages that follow.
 pub async fn edit(c: &mut Ctx) -> Result {
     concerns::before_actions(c, Before::default()).await?;
     let account = current_account(c).await?;
     c.respond_to(&[&format::HTML])?;
     let can_administer = current_user(c).is_some_and(|user| user.can_administer(None, false));
-    let users = c.app().read_offloaded(move |conn| presenters::accounts::account_users(conn, can_administer)).await?;
-    let page = Page::new(c.param_str("page"), users.len() as i64, PER_PAGE);
+    let (administrators, members) = c
+        .app()
+        .read_offloaded(move |conn| {
+            let users = |role| presenters::accounts::account_users(conn, can_administer, role);
+            Ok((users(Role::Administrator)?, users(Role::Member)?))
+        })
+        .await?;
+    let page = Page::new(c.param_str("page"), members.len() as i64, PER_PAGE);
 
     let secrets = c.app().secrets.clone();
-    let (administrators, members): (Vec<_>, Vec<_>) =
-        users.iter().map(|user| presenters::user_summary(&secrets, user)).partition(|user| user.administrator());
+    let summaries = |users: &[User]| users.iter().map(|user| presenters::user_summary(&secrets, user)).collect::<Vec<_>>();
+    let (administrators, members) = (summaries(&administrators), summaries(&page.records(&members)));
     let next_page = (!page.is_last()).then(|| page.next_param().to_string());
     let restrict_room_creation_to_administrators = account.settings().restrict_room_creation_to_administrators();
     framed_page!(c, StatusCode::OK, |ctx| accounts::Edit {

@@ -1,7 +1,7 @@
 //! Request-level tests for the room controllers, against the `default` parity seed.
 
 use axum::http::{Method, StatusCode};
-use campfire_db::{Membership, Room, RoomType};
+use campfire_db::{Membership, Message, Room, RoomType};
 
 use crate::controllers::presenters::test_support::*;
 
@@ -175,7 +175,7 @@ async fn direct_rooms_are_found_or_created() {
     assert_eq!(david.get(&format!("/rooms/directs/{room_id}/edit")).await.status, StatusCode::OK);
     let destroyed = david.write(Req::new(Method::DELETE, &format!("/rooms/directs/{room_id}"))).await;
     assert_eq!(destroyed.location(), Some("http://campfire.test/"));
-    assert!(app.db().read(move |conn| Room::find_by_id(conn, room_id)).await.unwrap().is_none());
+    assert!(app.db().read(move |conn| Membership::for_room(conn, room_id)).await.unwrap().is_empty());
 }
 
 #[tokio::test]
@@ -189,11 +189,44 @@ async fn refresh_streams_messages_since_a_time() {
         .await;
     assert_eq!(reply.status, StatusCode::OK, "{}", reply.text());
     assert_eq!(reply.content_type(), Some("text/vnd.turbo-stream.html; charset=utf-8"));
+    let since_the_start = r#"<turbo-stream incomplete="true" action="append" target="messages_rooms_closed_486777696">"#;
+    assert!(reply.text().starts_with(since_the_start), "more than a page: {}", reply.text());
+
+    let page = app.db().read(|conn| Message::last_page(conn, ALL_TALK)).await.unwrap();
+    let last_but_one = page[page.len() - 2].created_at.jiff().as_millisecond();
+    let request = Req::new(Method::GET, &format!("/rooms/{ALL_TALK}/refresh?since={last_but_one}"));
+    let reply = david.send(request.header("accept", "text/vnd.turbo-stream.html")).await;
     assert!(reply.text().starts_with(r#"<turbo-stream action="append" target="messages_rooms_closed_486777696">"#), "{}", reply.text());
 
     let html_only = david.get(&format!("/rooms/{ALL_TALK}/refresh?since=0")).await;
     assert_eq!(html_only.status, StatusCode::NOT_ACCEPTABLE);
     assert_eq!(david.get(&format!("/rooms/{DIRECT_KEVIN_BENDER}/refresh")).await.status, StatusCode::NOT_FOUND);
+}
+
+/// The page says which messages it shows, and those gone from the room are removed. One in another
+/// room is answered as one that's gone.
+#[tokio::test]
+async fn refresh_removes_the_messages_gone_from_the_room() {
+    let Some(app) = TestApp::boot().await else { return };
+    let mut david = app.david();
+    let newest = |room_id| app.db().read(move |conn| Ok(Message::last_page(conn, room_id)?.pop().unwrap()));
+    let here = newest(ALL_TALK).await.unwrap();
+    let elsewhere = newest(DIRECT_KEVIN_BENDER).await.unwrap();
+    let mut refresh = async |shown: String| {
+        let request = Req::new(Method::GET, &format!("/rooms/{ALL_TALK}/refresh?since=99999999999999&shown={shown}"));
+        let reply = david.send(request.header("accept", "text/vnd.turbo-stream.html")).await;
+        assert_eq!(reply.status, StatusCode::OK, "{}", reply.text());
+        reply.text().to_string()
+    };
+    let removing = |id: i64| format!("  <turbo-stream action=\"remove\" target=\"message_{id}\"></turbo-stream>\n");
+
+    assert_eq!(refresh(here.id.to_string()).await, "\n");
+    assert_eq!(
+        refresh(format!("{},999999999,{},,x", here.id, elsewhere.id)).await,
+        format!("\n{}{}{}", removing(999_999_999), removing(elsewhere.id), removing(0))
+    );
+    let many = (900_000_001..900_002_501).map(|id: i64| id.to_string()).collect::<Vec<_>>().join(",");
+    assert_eq!(refresh(many).await.matches("<turbo-stream").count(), 2_500);
 }
 
 #[tokio::test]
@@ -224,7 +257,7 @@ async fn rooms_are_destroyed_by_administrators() {
     let mut david = app.david();
     let reply = david.write(Req::new(Method::DELETE, &format!("/rooms/{QUIET_CORNER}"))).await;
     assert_eq!(reply.location(), Some("http://campfire.test/"));
-    assert!(app.db().read(|conn| Room::find_by_id(conn, QUIET_CORNER)).await.unwrap().is_none());
+    assert_eq!(david.get(&format!("/rooms/{QUIET_CORNER}")).await.status, StatusCode::FOUND, "gone at once");
 }
 
 #[tokio::test]

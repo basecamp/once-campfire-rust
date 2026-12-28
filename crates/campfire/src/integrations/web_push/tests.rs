@@ -80,7 +80,7 @@ async fn push_service(status: u16, reason: &str) -> PushService {
 }
 
 fn notification(subscription: PushSubscription) -> Notification {
-    Notification { title: "t".into(), body: "b".into(), path: "/".into(), badge: 0, subscription }
+    Notification { title: "t".into(), body: "b".into(), path: "/".into(), badge: 0, room_id: None, at: None, subscription }
 }
 
 #[test]
@@ -91,9 +91,13 @@ fn encodes_the_message_like_json_generate() {
         body: "Kevin: line\nbreak\ttab \u{2028} \u{1f} / \\ ".into(),
         path: "/rooms/1".into(),
         badge: 3,
+        room_id: Some(1),
+        at: Some(Timestamp::from_jiff("2026-03-01T16:00:00.25Z".parse().unwrap())),
         subscription: PushSubscription::new(1, None, None, None, None),
     };
-    assert_eq!(notification.encoded_message(), expected["message"].as_str().unwrap());
+    // The recorded message has neither the room nor the time.
+    let with_room = expected["message"].as_str().unwrap().replace(r#""badge":3"#, r#""badge":3,"room_id":1,"at":1772380800.25"#);
+    assert_eq!(notification.encoded_message(), with_room);
 }
 
 #[test]
@@ -105,6 +109,8 @@ fn the_longest_payload_fits_a_push_message() {
         body: "\u{1}".repeat(MAX_PAYLOAD_BODY_BYTES / 6),
         path: format!("/rooms/{}", i64::MIN),
         badge: i64::MIN,
+        room_id: Some(i64::MIN),
+        at: Some(Timestamp::from_jiff("2286-11-20T17:46:40.123457Z".parse().unwrap())),
         subscription: receiver.subscription(1, "https://fcm.googleapis.com/fcm/send/abc"),
     };
     let subscription = &notification.subscription;
@@ -286,7 +292,10 @@ async fn test_notification() {
     assert_eq!(message["title"], "Campfire Test");
     assert!(uuid::Uuid::parse_str(message["options"]["body"].as_str().unwrap()).is_ok());
     assert_eq!(message["options"]["icon"], "/account/logo");
-    assert_eq!(message["options"]["data"], serde_json::json!({ "path": "http://example.com/users/me/push_subscriptions", "badge": 4 }));
+    assert_eq!(
+        message["options"]["data"],
+        serde_json::json!({ "path": "http://example.com/users/me/push_subscriptions", "badge": 4, "room_id": null, "at": null })
+    );
 
     let expired = push_service(410, "Gone").await;
     assert!(deliver_test_notification(&expired.net, &vapid(), &subscription, 4, "/").await.is_err());
@@ -344,6 +353,8 @@ async fn pushes_messages_and_destroys_expired_subscriptions() {
         let opened: serde_json::Value = serde_json::from_str(&receiver.open(&request.body)).unwrap();
         assert_eq!(opened["title"], "Designers");
         assert_eq!(opened["options"]["data"]["path"], payload.path);
+        assert_eq!(opened["options"]["data"]["room_id"], payload.room_id);
+        assert_eq!(opened["options"]["data"]["at"], payload.at.to_f());
     }
     assert!(destroyed.lock().unwrap().is_empty());
 

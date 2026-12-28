@@ -11,7 +11,7 @@ use campfire_db::{Message, NewMessage, Role, Room, Status, User};
 use campfire_kit::format;
 use campfire_kit::{Ctx, Error, Freshness, Param, Result, StatusCode, halt, permit_keys};
 use campfire_richtext::Content;
-use campfire_storage::{Blob, Staged, Variation};
+use campfire_storage::{Blob, Staged};
 use campfire_views::messages as views;
 use ruby_compat::integer_cast;
 use sha2::{Digest, Sha256};
@@ -21,7 +21,7 @@ use crate::app::{App, AppCtx};
 use crate::concerns::{self, Before, before_actions, require_current_user};
 use crate::controllers::presenters::attachments::Assignment;
 use crate::controllers::presenters::page::{self, Rendered};
-use crate::controllers::presenters::{DbResolver, Presenter, room_kind};
+use crate::controllers::presenters::{self, DbResolver, Presenter, room_kind};
 
 // --- Actions ------------------------------------------------------------------------------------
 
@@ -248,7 +248,7 @@ pub(crate) async fn create_message(c: &Ctx, room: &Room, attributes: MessagePara
     // then it's read back.
     let Some(blob) = blob else { return Ok(message) };
     let id = message.id;
-    process_attachment(c.app(), blob).await?;
+    process_attachment(c.app(), blob).await;
     c.app().read(move |conn| Message::find(conn, id)).await
 }
 
@@ -279,16 +279,33 @@ fn invalid_attachment() -> Error {
 }
 
 /// `Message#process_attachment`: analyze the blob now (its `after_update` touches the message),
-/// then generate the video preview or the `:thumb` representation.
-pub(crate) async fn process_attachment(app: &App, blob: Blob) -> Result<()> {
+/// then generate the video's `:poster` or the `:thumb` representation. A file that ffmpeg or
+/// libvips can't read is still the message, which is posted without a preview. In a task of its
+/// own, as previews are made only here: a browser that leaves meanwhile ends its request.
+pub(crate) async fn process_attachment(app: &App, blob: Blob) {
+    let app = app.clone();
+    let processed = tokio::spawn(async move {
+        let filename = blob.filename.clone();
+        if let Err(error) = analyze_and_preview(&app, blob).await {
+            tracing::warn!(?error, "posted {filename} without a preview");
+        }
+    });
+    if let Err(error) = processed.await {
+        tracing::error!(%error, "making a preview panicked");
+    }
+}
+
+async fn analyze_and_preview(app: &App, blob: Blob) -> Result<()> {
     let blob = analyze_attachment(app, blob).await?;
+    if blob.exceeds_pixel_limit() {
+        return Ok(());
+    }
     if blob.is_video() {
-        // attachment.preview(format: :webp).processed
-        active_storage::processed_preview(app, blob, Variation::format_only("webp")).await?;
+        // attachment.preview(:poster).processed
+        active_storage::processed_preview(app, blob, presenters::poster()).await?;
     } else if blob.is_representable() {
         // attachment.representation(:thumb).processed
-        let thumb = Variation::resize_to_limit(1200, 800, None);
-        active_storage::processed_representation(app, blob, thumb).await?;
+        active_storage::processed_representation(app, blob, presenters::thumb()).await?;
     }
     Ok(())
 }
@@ -317,8 +334,8 @@ fn touch_attachment_records(tx: &mut campfire_db::Tx<'_>, blob_id: i64) -> campf
 }
 
 /// `@message.update!(message_params)`. A new attachment replaces the old one (whose blob is purged
-/// later) without `process_attachment`: the blob is only analyzed, by `ActiveStorage::AnalyzeJob`
-/// after commit (verified against the reference with a bot's `PUT` and `attachment`).
+/// later), and gets its preview here as a posted one does, since previews are made nowhere else. (The
+/// reference only analyzes it, which leaves a link.)
 pub(crate) async fn update_message(c: &Ctx, message: Message, attributes: MessageParams) -> Result<Message> {
     let attachment = match attributes.attachment {
         Some(Assignment::Invalid) => return Err(invalid_attachment()),
@@ -345,11 +362,8 @@ pub(crate) async fn update_message(c: &Ctx, message: Message, attributes: Messag
             Ok((message.id, blob))
         })
         .await?;
-    if let Some(blob) = blob.filter(|blob| !blob.is_analyzed()) {
-        let job_app = c.app().clone();
-        c.app().jobs.perform_later("ActiveStorage::AnalyzeJob", async move {
-            analyze_attachment(&job_app, blob).await.map(drop).map_err(|e| anyhow::anyhow!("{e:?}"))
-        });
+    if let Some(blob) = blob {
+        process_attachment(c.app(), blob).await;
     }
     c.app().read(move |conn| Message::find(conn, id)).await
 }
@@ -376,7 +390,7 @@ pub(crate) async fn broadcast_create(c: &Ctx, room: &Room, message: &Message) ->
             let account = campfire_db::Account::first(conn)?;
             let html = renderer.render_at(&app, account.as_ref(), &base_url, |ctx| views::message(ctx, &view));
             let partials = Rendered { message: Some(html), ..Rendered::default() };
-            app.broadcasts.message_create(conn, &room, &message, &partials)
+            app.broadcasts.message_create(conn, &room, &message, app.db.env().now(), &partials)
         })
         .await
 }
@@ -443,10 +457,16 @@ pub(crate) async fn present<T: Send + 'static>(
         .await
 }
 
-/// `render action: :room_not_found` (inside the layout).
+/// `render action: :room_not_found, status: :not_found`: a stream into the composer that asked, or
+/// a page (inside the layout).
 async fn render_room_not_found(c: &mut Ctx) -> Result {
-    c.respond_to(&[&format::HTML])?;
-    page::content_in_application_layout(c, StatusCode::OK, |_| views::RoomNotFound.render()).await
+    match c.respond_to(&[&format::HTML, &format::TURBO_STREAM])? {
+        f if *f == format::TURBO_STREAM => {
+            let stream = views::RoomNotFoundStream.render().map_err(Error::internal)?;
+            Ok(c.render(StatusCode::NOT_FOUND, &format::TURBO_STREAM, stream))
+        }
+        _ => page::content_in_application_layout(c, StatusCode::NOT_FOUND, |_| views::RoomNotFound.render()).await,
+    }
 }
 
 #[cfg(test)]

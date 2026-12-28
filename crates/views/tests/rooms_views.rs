@@ -48,6 +48,23 @@ fn show_recorded_keeps_every_message_as_a_fragment() {
     }
 }
 
+/// The bell's two notices are each named by their own heading.
+#[test]
+fn show_explains_why_there_are_no_notifications() {
+    let g = golden("rooms_show_member");
+    let show: ShowView = g.input();
+    let html = g.render(|ctx| rooms::Show { ctx, show: &show }.render().unwrap());
+    for (notice, title, heading) in [
+        ("notAllowedNotice", "notifications_not_allowed_title", "Notifications aren’t allowed"),
+        ("noPushServiceNotice", "no_push_service_title", "This browser can’t get notifications"),
+    ] {
+        let id = show.room.dom_id(title);
+        assert!(html.contains(&format!(r#"<dialog data-notifications-target="{notice}" aria-labelledby="{id}""#)), "{notice}");
+        assert!(html.contains(&format!(r#"<h1 id="{id}" class="txt-large margin-none">{heading}</h1>"#)), "{heading}");
+    }
+    assert!(html.contains(r#"<p data-notifications-target="braveHelp" hidden>"#));
+}
+
 #[test]
 fn show_closed_room() {
     show("rooms_show_closed");

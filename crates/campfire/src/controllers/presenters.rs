@@ -38,6 +38,21 @@ pub use rich_text::DbResolver;
 const THUMBNAIL_MAX_WIDTH: i64 = 1200;
 const THUMBNAIL_MAX_HEIGHT: i64 = 800;
 
+/// `attachable.variant :thumb`
+pub(crate) fn thumb() -> Variation {
+    Variation::resize_to_limit(THUMBNAIL_MAX_WIDTH, THUMBNAIL_MAX_HEIGHT, None)
+}
+
+/// `attachable.variant :poster`. The format is a String, not a Symbol, as it comes out of the
+/// poster's URL: it's part of the variant's digest, and posters used to be made when asked for.
+pub(crate) fn poster() -> Variation {
+    use campfire_storage::marshal::Value;
+    Variation::new(vec![
+        ("format".into(), Value::Str("webp".into())),
+        ("resize_to_limit".into(), Value::Array(vec![Value::Int(THUMBNAIL_MAX_WIDTH), Value::Int(THUMBNAIL_MAX_HEIGHT)])),
+    ])
+}
+
 pub type Result<T> = std::result::Result<T, campfire_db::Error>;
 
 /// `String#all_emoji?` (reference/lib/rails_ext/string.rb).
@@ -204,7 +219,7 @@ impl<'a> Presenter<'a> {
     /// `render message`, as [`Self::messages`] does it.
     pub fn message_item(&self, message: &Message) -> Result<MessageItem> {
         Ok(match campfire_views::messages::cached_message_fragment(message.id, message.updated_at.jiff()) {
-            Some(html) => MessageItem::Fragment { client_message_id: message.client_message_id.clone(), room_id: message.room_id, html },
+            Some(html) => MessageItem::Fragment { id: message.id, room_id: message.room_id, html },
             None => MessageItem::View(Box::new(self.message(message)?)),
         })
     }
@@ -303,23 +318,17 @@ impl<'a> Presenter<'a> {
         let blob = campfire_storage::Blob::attached(self.conn, "Message", message.id, "attachment").map_err(storage_error)?;
         let Some(blob) = blob else { return Ok(None) };
         let verifier = &self.storage.verifier;
-        let preview = if blob.is_previewable() || blob.is_variable() {
-            if blob.is_video() {
-                // `attachment.preview(format: :webp, resize_to_limit: [...])`
-                let poster = Variation::new(vec![
-                    ("format".into(), campfire_storage::marshal::Value::Symbol("webp".into())),
-                    (
-                        "resize_to_limit".into(),
-                        campfire_storage::marshal::Value::Array(vec![
-                            campfire_storage::marshal::Value::Int(THUMBNAIL_MAX_WIDTH),
-                            campfire_storage::marshal::Value::Int(THUMBNAIL_MAX_HEIGHT),
-                        ]),
-                    ),
-                ]);
-                AttachmentPreview::Video { poster_url: campfire_storage::paths::representation_redirect_path(verifier, &blob, &poster) }
-            } else {
-                AttachmentPreview::Image { thumb_url: self.thumb_path(&blob)? }
-            }
+        // Previews are made when the message is posted, within limits. One that wasn't isn't linked
+        // to: only the ones already made are served.
+        let made = |variation: &Variation| {
+            self.storage.existing_representation(self.conn, &blob, variation).map(|image| image.is_some()).map_err(storage_error)
+        };
+        let preview = if blob.is_previewable() {
+            let poster = poster();
+            let url = campfire_storage::paths::representation_redirect_path(verifier, &blob, &poster);
+            AttachmentPreview::Video { poster_url: made(&poster)?.then_some(url) }
+        } else if blob.is_variable() && made(&thumb())? {
+            AttachmentPreview::Image { thumb_url: self.thumb_path(&blob)? }
         } else {
             AttachmentPreview::File
         };
@@ -335,8 +344,7 @@ impl<'a> Presenter<'a> {
 
     /// `polymorphic_url(attachment.representation(:thumb), only_path: true)`.
     fn thumb_path(&self, blob: &campfire_storage::Blob) -> Result<String> {
-        let thumb = Variation::resize_to_limit(THUMBNAIL_MAX_WIDTH, THUMBNAIL_MAX_HEIGHT, None);
-        let variation = if blob.is_previewable() { thumb } else { self.storage.variation_for(blob, &thumb).map_err(storage_error)? };
+        let variation = self.storage.variation_for(blob, &thumb()).map_err(storage_error)?;
         Ok(campfire_storage::paths::representation_redirect_path(&self.storage.verifier, blob, &variation))
     }
 

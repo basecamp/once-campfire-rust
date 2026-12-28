@@ -16,7 +16,7 @@ const VOID = new Set(["area", "base", "br", "col", "embed", "hr", "img", "input"
 
 export function normalizeDocument(html: string, options: NormalizeOptions = {}): string {
   const lines: string[] = []
-  walk(parse(closeReferenceTransferForm(html)), 0, lines, options, false)
+  walk(nameMessagesByRecord(parse(closeReferenceTransferForm(html))), 0, lines, options, false)
   return lines.join("\n") + "\n"
 }
 
@@ -39,8 +39,42 @@ export function closeReferenceTransferForm(html: string): string {
 
 export function normalizeFragment(html: string, options: NormalizeOptions = {}): string {
   const lines: string[] = []
-  walk(parseFragment(html), 0, lines, options, false)
+  walk(nameMessagesByRecord(parseFragment(html)), 0, lines, options, false)
   return lines.join("\n") + "\n"
+}
+
+// Message elements: the Rust app names them after the message's id, the frozen Rails app after its
+// client_message_id (README, Known differences). Every message carries its id in data-message-id,
+// so the ids are renamed to it on both sides, and the attributes only the Rust app adds are left
+// out. A stream action that only has a message's target doesn't say which record it is.
+const RUST_ONLY_ATTRS = new Set(["data-client-message-id", "data-pending-message"])
+const MESSAGE_ID_ATTRS = new Set(["id", "target", "data-turbo-frame"])
+
+function nameMessagesByRecord(root: any): any {
+  const elements: any[] = []
+  const collect = (node: any) => {
+    if (node.attrs) elements.push(node)
+    for (const child of (node.content ?? node).childNodes ?? []) collect(child)
+  }
+  collect(root)
+
+  const records = new Map<string, string>()
+  for (const element of elements) {
+    const id = attrValue(element, "id")
+    const record = attrValue(element, "data-message-id")
+    if (record && id?.startsWith("message_")) records.set(id, `message_${record}`)
+  }
+  for (const element of elements) {
+    element.attrs = element.attrs.filter((a: any) => !RUST_ONLY_ATTRS.has(a.name))
+    for (const attr of element.attrs) {
+      if (!MESSAGE_ID_ATTRS.has(attr.name)) continue
+      const [ , prefix, name ] = /^((?:[a-z]+_)*?)(message_(?!rooms_).+)$/s.exec(attr.value) ?? []
+      if (!name) continue
+      const record = records.get(name) ?? (element.tagName === "turbo-stream" ? "message_«message»" : undefined)
+      if (record) attr.value = prefix + record
+    }
+  }
+  return root
 }
 
 function walk(node: any, depth: number, out: string[], options: NormalizeOptions, raw: boolean) {
@@ -68,9 +102,16 @@ function walk(node: any, depth: number, out: string[], options: NormalizeOptions
       return
     }
   }
-  const tag = node.tagName as string
-  if (isForgeryToken(tag, node.attrs)) return
+  const tag = isPingHint(node) ? "label" : node.tagName as string
+  if (isForgeryToken(tag, node.attrs) || isNewControllerMarkup(tag, node.attrs) || isPushServiceNotice(node.attrs)) return
+  if (isCustomStyles(tag, node.attrs)) {
+    out.push(`${indent}<!-- custom styles -->`)
+    return
+  }
   const attrs = node.attrs
+    .filter((a: any) => !isNoticeName(a))
+    .filter((a: any) => !isAddedForScreenReaders(tag, a, node.attrs))
+    .map(boostAction)
     .map((a: any) => relativeCopyLink(node.attrs, a))
     .sort((a: any, b: any) => a.name.localeCompare(b.name))
     .map((a: any) => formatAttr(tag, a.name, maskAttr(tag, a.name, a.value, node.attrs, options)))
@@ -101,7 +142,9 @@ function collapse(text: string): string {
 
 function normalizeJson(text: string): string {
   try {
-    return JSON.stringify(JSON.parse(text))
+    const json = JSON.parse(text)
+    for (const name of NEW_CONTROLLERS) delete json?.imports?.[`controllers/${name}`]
+    return JSON.stringify(json)
   } catch {
     return collapse(text)
   }
@@ -116,6 +159,60 @@ function isForgeryToken(tag: string, attrs: any[]): boolean {
   return (tag === "input" && name === "authenticity_token") || (tag === "meta" && (name === "csrf-token" || name === "csrf-param"))
 }
 
+// The account's custom styles: the frozen Rails app has them in the page, the Rust app links a
+// stylesheet with them (README, Known differences).
+function isCustomStyles(tag: string, attrs: any[]): boolean {
+  const attr = (name: string) => attrs.find((a: any) => a.name === name)?.value
+  return attr("data-turbo-track") === "reload" &&
+    (tag === "style" || (tag === "link" && /^\/account\/custom_styles\?/.test(attr("href") ?? "")))
+}
+
+// The controllers the frozen Rails app doesn't have (README, Known differences).
+const NEW_CONTROLLERS = [ "push_subscription_sync_controller", "room_notifications_controller" ]
+
+// The layout's element that posts the browser's push subscription again once per session, and the
+// new controllers' scripts.
+function isNewControllerMarkup(tag: string, attrs: any[]): boolean {
+  const attr = (name: string) => attrs.find((a: any) => a.name === name)?.value
+  return attr("data-controller") === "push-subscription-sync" ||
+    (tag === "link" && attr("rel") === "modulepreload" && NEW_CONTROLLERS.some((name) => attr("href")?.includes(`/${name}-`)))
+}
+
+// The bell's notice for browsers that can't reach a push service, and the name of the one for
+// notifications that aren't allowed, which the frozen Rails app doesn't have (README, Known differences).
+function isPushServiceNotice(attrs: any[]): boolean {
+  return attrs.some((a: any) => a.name === "data-notifications-target" && a.value === "noPushServiceNotice")
+}
+
+function isNoticeName(attr: any): boolean {
+  return ["id", "aria-labelledby"].includes(attr.name) && attr.value.startsWith("notifications_not_allowed_title_")
+}
+
+// The roles and names the pages have for screen readers and the frozen Rails app doesn't (README,
+// Known differences): people as list items, the ping field's hint as its label, and no
+// `aria-multiline` on the editor around the text box that has it.
+function isAddedForScreenReaders(tag: string, attr: any, attrs: any[]): boolean {
+  const value = (name: string) => attrs.find((a: any) => a.name === name)?.value
+  switch (attr.name) {
+    case "role": return (tag === "li" && attr.value === "listitem") ||
+      (attr.value === "presentation" && (value("id") === "account_users" || value("data-filter-target") === "list"))
+    case "aria-multiline": return tag === "lexxy-editor"
+    case "id": return tag === "input" && ["ping_people", "rooms_direct_user_ids_input"].includes(attr.value)
+    case "for": return attr.value === "ping_people"
+    default: return false
+  }
+}
+
+function isPingHint(node: any): boolean {
+  return node.tagName === "span" && node.childNodes.length === 1 && node.childNodes[0].value === "Type names to ping someone…"
+}
+
+// The inline boost link's `action`, which the frozen Rails app doesn't write as the data attribute
+// Stimulus reads (README, Known differences).
+function boostAction(attr: any): any {
+  return attr.name === "action" && attr.value === "soft-keyboard#open" ? { ...attr, name: "data-action" } : attr
+}
+
 // A message's "Copy link" button: Rails puts the absolute URL, built from the request's host, in
 // the content value; the Rust app caches that markup for every request, so it carries the path in
 // a url value that its copy-to-clipboard controller makes absolute (README, Known differences).
@@ -126,7 +223,23 @@ function relativeCopyLink(attrs: any[], attr: any): any {
   return { name: "data-copy-to-clipboard-url-value", value: url[1] }
 }
 
+// What the pages have changed in attributes since the frozen Rails app, as current Rails has
+// (README, Known differences): each part of a value, there and here.
+const ATTR_DIFFERENCES: [string | RegExp, string][] = [
+  [
+    "typing-notifications#stop paste->composer#pasteFiles turbo:submit-end->composer#submitEnd ",
+    "composer:submit->typing-notifications#stop paste->composer#pasteFiles ",
+  ],
+  [ "rooms-list read-rooms turbo-frame", "rooms-list read-rooms room-notifications turbo-frame" ],
+  [
+    "read-rooms:read->rooms-list#read turbo:frame-load",
+    "read-rooms:read->rooms-list#read presence:present@window->room-notifications#close read-rooms:read->room-notifications#close turbo:frame-load",
+  ],
+  [ /^mailto:".*" <(.*)>$/, "mailto:$1" ],
+]
+
 function maskAttr(tag: string, name: string, value: string, attrs: any[], options: NormalizeOptions): string {
+  value = ATTR_DIFFERENCES.reduce((value, [reference, ours]) => value.replace(reference, ours), value)
   const attr = (n: string) => attrs.find((a: any) => a.name === n)?.value
   if (name === "nonce" || (tag === "meta" && attr("name") === "csp-nonce" && name === "content")) return "«nonce»"
   const epochMs = relativeEpoch(name, value, options)

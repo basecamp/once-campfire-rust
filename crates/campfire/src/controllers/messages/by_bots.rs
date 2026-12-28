@@ -1,9 +1,10 @@
 //! `Messages::ByBotsController` (reference/app/controllers/messages/by_bots_controller.rb): the
-//! bot API under `/rooms/:room_id/:bot_key/messages` (JSON by route default). Bodies are the raw
+//! bot API under `/rooms/:room_id/:bot_key/messages`, or `/rooms/:room_id/bot/messages`
+//! with the key in an `Authorization` header (JSON by route default). Bodies are the raw
 //! request body (`RawRequestBody`), or a top-level multipart `attachment`.
 
 use campfire_db::{Message, Room};
-use campfire_kit::{Ctx, Param, Response, Result, StatusCode, format, halt, permit_keys};
+use campfire_kit::{Ctx, Error, Param, Response, Result, StatusCode, format, halt, permit_keys};
 use campfire_views::messages::json;
 use ruby_compat::integer_cast;
 
@@ -52,6 +53,7 @@ pub async fn update(c: &mut Ctx) -> Result {
     let room = set_room(c).await?;
     let message = set_message(c, &room).await?;
     ensure_can_administer(c, &message)?;
+    ensure_body_or_attachment_present(c)?;
     // MessagesController#update
     let attributes = message_params(c)?;
     let message = update_message(c, message, attributes).await?;
@@ -90,7 +92,7 @@ async fn set_room(c: &mut Ctx) -> Result<Room> {
 /// `head :unprocessable_content if params[:attachment].blank? && raw_request_body.blank?`
 fn ensure_body_or_attachment_present(c: &mut Ctx) -> Result<()> {
     let attachment_blank = c.params.get("attachment").is_none_or(Param::is_blank);
-    if attachment_blank && is_blank(&raw_request_body(c)) {
+    if attachment_blank && is_blank(&raw_request_body(c)?) {
         return halt(concerns::head(StatusCode::UNPROCESSABLE_ENTITY));
     }
     Ok(())
@@ -102,13 +104,16 @@ fn message_params(c: &Ctx) -> Result<MessageParams> {
         let permitted = c.params.permit(&permit_keys(&["attachment"]));
         Ok(MessageParams { attachment: attachment_assignment(&permitted)?, ..MessageParams::default() })
     } else {
-        Ok(MessageParams { body: Some(raw_request_body(c)), ..MessageParams::default() })
+        Ok(MessageParams { body: Some(raw_request_body(c)?), ..MessageParams::default() })
     }
 }
 
-/// `RawRequestBody#raw_request_body`: the whole body, as UTF-8.
-pub(crate) fn raw_request_body(c: &Ctx) -> String {
-    String::from_utf8_lossy(c.request.raw_post()).into_owned()
+/// `RawRequestBody#raw_request_body`: the whole body, which has to be UTF-8.
+pub(crate) fn raw_request_body(c: &Ctx) -> Result<String> {
+    match std::str::from_utf8(c.request.raw_post()) {
+        Ok(body) => Ok(body.to_string()),
+        Err(_) => Err(Error::BadRequest("Request body isn't valid UTF-8".into())),
+    }
 }
 
 /// `String#blank?`: empty or only whitespace.
@@ -135,8 +140,11 @@ async fn set_pagination_headers(c: &mut Ctx, room: &Room, messages: &[Message]) 
         .await?;
     c.set_header("x-total-count", &count.to_string());
     if let Some((key, id)) = next_page {
-        let bot_key = c.param_str("bot_key").unwrap_or_default().to_string();
-        let url = c.url_for(&format!("{}?{key}={id}", campfire_routes::room_bot_messages(room_id, bot_key)));
+        let path = match c.path_params.get("bot_key").and_then(Param::as_str) {
+            Some(bot_key) => campfire_routes::room_bot_messages(room_id, bot_key),
+            None => campfire_routes::room_bot_api_messages(room_id),
+        };
+        let url = c.url_for(&format!("{path}?{key}={id}"));
         c.set_header("link", &format!("<{url}>; rel=\"next\""));
     }
     Ok(())

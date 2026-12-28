@@ -15,6 +15,7 @@ pub async fn show(c: &mut Ctx) -> Result {
     before_actions(c, Before::default()).await?;
     let (_, room) = concerns::set_room(c).await?;
     let last_updated_at = set_last_updated_at(c)?;
+    let shown_message_ids = shown_message_ids(c);
     c.respond_to(&[&format::TURBO_STREAM])?;
 
     let app = c.app().clone();
@@ -23,7 +24,9 @@ pub async fn show(c: &mut Ctx) -> Result {
     let refresh = c
         .app()
         .read_offloaded(move |conn| {
+            let deleted_message_ids = Message::ids_missing_from_room(conn, room.id, shown_message_ids)?;
             let new_messages = Message::page_created_since(conn, room.id, last_updated_at)?;
+            let incomplete = Message::created_since_paged(conn, room.id, last_updated_at)?;
             let new_ids: Vec<i64> = new_messages.iter().map(|message| message.id).collect();
             let updated_messages = Message::page_updated_since(conn, room.id, last_updated_at, &new_ids)?;
             let presenter = Presenter::new(conn, &app, request_host);
@@ -32,7 +35,9 @@ pub async fn show(c: &mut Ctx) -> Result {
                     room_id: room.id,
                     room_kind: room_kind(room.room_type),
                     new_messages: presenter.messages(&new_messages)?,
+                    incomplete,
                     updated_messages: presenter.messages(&updated_messages)?,
+                    deleted_message_ids,
                 })
             })
         })
@@ -58,4 +63,10 @@ fn set_last_updated_at(c: &Ctx) -> Result<Timestamp> {
         jiff::Timestamp::MAX
     });
     Ok(Timestamp::from_jiff(since))
+}
+
+/// `params[:shown].to_s.split(",").map(&:to_i)`: the messages the page shows.
+fn shown_message_ids(c: &Ctx) -> Vec<i64> {
+    let shown = c.param("shown").and_then(|param| param.to_s()).unwrap_or_default();
+    shown.split(',').filter(|id| !id.is_empty()).map(ruby_compat::to_i).collect()
 }

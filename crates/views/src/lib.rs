@@ -36,8 +36,8 @@ pub struct ViewContext<'a> {
     pub importmap_tags: &'a str,
     /// `<link rel="stylesheet">` tags for `stylesheet_link_tag :all, "data-turbo-track": "reload"`.
     pub stylesheet_tags: &'a str,
-    /// The account's custom CSS, if any (`custom_styles_tag`).
-    pub custom_styles: Option<String>,
+    /// The stylesheet with the account's custom CSS, if there's any (`custom_styles_link_tag`).
+    pub custom_styles_path: Option<String>,
     /// `script_aware_action_cable_meta_tag` content: script_name + "/cable".
     pub cable_url: String,
     /// `request.base_url` ("http://campfire.test"), for the `*_url` helpers.
@@ -49,6 +49,9 @@ pub struct ViewContext<'a> {
     /// Id of `last_room_visited` (`TrackedRoomVisit`): the `last_room` cookie's room if the user
     /// is a member, else `Current.user.rooms.original`. `None` links back to the root.
     pub last_room_visited_id: Option<i64>,
+    /// Names the session without revealing its token, so the browser can tell when it's in a new
+    /// one and post its push subscription again.
+    pub session_marker: Option<String>,
     /// `Rails.application.config.app_version` (APP_VERSION, GIT_REVISION or "0").
     pub app_version: String,
 }

@@ -15,7 +15,7 @@ use crate::app::AppCtx;
 use crate::concerns::{self, Before, current_user};
 use crate::controllers::presenters::page::framed_page;
 
-/// `rate_limit to: 10, within: 3.minutes, only: :create`
+/// `rate_limit to: 10, within: 3.minutes`
 const RATE_LIMIT_TO: u64 = 10;
 const RATE_LIMIT_WITHIN: SignedDuration = SignedDuration::from_mins(3);
 
@@ -93,18 +93,23 @@ async fn remove_push_subscription(c: &mut Ctx) -> Result<()> {
 
 // --- Rate limiting ---------------------------------------------------------------------------------
 
-/// The Rails cache entries `rate_limit` counts in: `"rate-limit:sessions:#{request.remote_ip}"`,
+/// The Rails cache entries `rate_limit` counts in: `"rate-limit:#{controller}:#{request.remote_ip}"`,
 /// incremented with `expires_in: within`, which (like Redis' `EXPIRE ... NX`) only sets the
 /// expiry when the counter starts. One process holds them all, like one Redis would.
 static RATE_LIMITS: LazyLock<Mutex<HashMap<String, (u64, Timestamp)>>> = LazyLock::new(Default::default);
 
 /// `rate_limiting(to:, within:, by: -> { request.remote_ip }, with: -> { render_rejection :too_many_requests })`
 async fn rate_limit(c: &mut Ctx) -> Result<()> {
-    let key = format!("rate-limit:sessions:{}", c.request.remote_ip()?);
-    if increment(&key, c.now()) > RATE_LIMIT_TO {
+    if over_rate_limit(c, "sessions")? {
         return halt(render_rejection(c, StatusCode::TOO_MANY_REQUESTS).await?);
     }
     Ok(())
+}
+
+/// Counts this request against the `rate_limit` of `scope`, and whether it's past it.
+pub(super) fn over_rate_limit(c: &Ctx, scope: &str) -> Result<bool> {
+    let key = format!("rate-limit:{scope}:{}", c.request.remote_ip()?);
+    Ok(increment(&key, c.now()) > RATE_LIMIT_TO)
 }
 
 fn increment(key: &str, now: Timestamp) -> u64 {

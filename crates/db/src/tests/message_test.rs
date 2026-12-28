@@ -291,6 +291,8 @@ fn pagination() {
     let since: Timestamp = all[9].created_at;
     let created = t.read(|c| Message::page_created_since(c, watercooler, since));
     assert_eq!(created.len() as i64, PAGE_SIZE);
+    assert!(!t.read(|c| Message::created_since_paged(c, watercooler, since)), "exactly a page");
+    assert!(t.read(|c| Message::created_since_paged(c, watercooler, all[8].created_at)), "one more than a page");
     let created_ids: Vec<i64> = created.iter().map(|m| m.id).collect();
     let updated = t.read(|c| Message::page_updated_since(c, watercooler, since, &created_ids));
     assert!(updated.iter().all(|m| !created_ids.contains(&m.id)));

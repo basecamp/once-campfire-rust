@@ -2,9 +2,10 @@
 //! JSON, and its answer becomes the bot's reply.
 //!
 //! Intentionally unguarded, unlike Opengraph::Fetch: only an administrator sets this URL and it
-//! may point at internal services. Connect and each read time out after 7 seconds, and a
-//! timeout is itself answered with a text reply. Unlike Rails, the whole delivery must finish
-//! within a minute and the reply is read up to 100 MB (see `DELIVERY_DEADLINE`, `MAX_REPLY_SIZE`).
+//! may point at internal services. Connect and each read time out after 7 seconds, and a timeout
+//! or a bot that can't be reached is itself answered with a text reply. Unlike Rails, the whole
+//! delivery must finish within a minute and the reply is read up to 100 MB (see
+//! `DELIVERY_DEADLINE`, `MAX_REPLY_SIZE`).
 
 use std::sync::LazyLock;
 use std::time::Duration;
@@ -31,7 +32,7 @@ pub const MAX_REPLY_SIZE: usize = 100 * 1024 * 1024;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct WebhookDelivery {
-    /// The webhook's status, or `None` when it timed out.
+    /// The webhook's status, or `None` when it timed out or couldn't be reached.
     pub status: Option<u16>,
     pub reply: WebhookReply,
 }
@@ -65,8 +66,8 @@ impl Attachment {
     }
 }
 
-/// Raised out of `deliver` (the job fails), as in Rails: a bad URL, a connection failure other
-/// than a timeout, or a reply content type Rails can't parse.
+/// Raised out of `deliver` (the job fails), as in Rails: a bad URL, a reply that isn't valid HTTP,
+/// or a reply content type Rails can't parse.
 #[derive(Debug, thiserror::Error)]
 pub enum WebhookError {
     /// `URI::InvalidURIError`, or `ArgumentError` from `Net::HTTP::Post.new`.
@@ -90,6 +91,12 @@ async fn deliver_within(net: &Network, url: &str, payload: String, deadline: Dur
     match tokio::time::timeout(deadline, post(net, url, payload)).await {
         Ok(Ok((status, content_type, body))) => Ok(WebhookDelivery { status: Some(status), reply: reply(status, content_type, body)? }),
         Ok(Err(WebhookError::Http(HttpError::OpenTimeout | HttpError::ReadTimeout))) => Ok(timed_out(ENDPOINT_TIMEOUT)),
+        // `rescue SocketError, SystemCallError, IOError, OpenSSL::SSL::SSLError`, as in current Rails
+        Ok(Err(WebhookError::Http(error @ (HttpError::Unresolvable(_) | HttpError::Io(_) | HttpError::Tls(_))))) => {
+            let host = uri::parse(url).ok().and_then(|uri| uri.host).unwrap_or_default();
+            tracing::warn!(%host, %error, "failed to reach a bot's webhook");
+            Ok(WebhookDelivery { status: None, reply: WebhookReply::Text("Failed to respond".into()) })
+        }
         Ok(Err(error)) => Err(error),
         Err(_) => Ok(timed_out(deadline)),
     }
@@ -127,10 +134,17 @@ async fn post(net: &Network, url: &str, payload: String) -> Result<(u16, Option<
     Ok((status, content_type, body))
 }
 
+/// `replied?`, as in current Rails: a bot that answers later, through its messages URL, still
+/// acknowledges the webhook, often with an empty body. Nothing to post then, nor when it failed.
+/// Only ASCII whitespace is blank, since Rails checks the bytes.
+fn replied(status: u16, body: &[u8]) -> bool {
+    status == 200 && !body.iter().all(|byte| byte.is_ascii_whitespace() || *byte == b'\x0b')
+}
+
 /// `extract_text_from`, else `extract_attachment_from`.
 fn reply(status: u16, content_type: Option<String>, body: Vec<u8>) -> Result<WebhookReply, WebhookError> {
-    let Some(content_type) = content_type else { return Ok(WebhookReply::None) };
-    if status == 200 && (content_type == "text/html" || content_type == "text/plain") {
+    let Some(content_type) = content_type.filter(|_| replied(status, &body)) else { return Ok(WebhookReply::None) };
+    if content_type == "text/html" || content_type == "text/plain" {
         return Ok(WebhookReply::Text(String::from_utf8_lossy(&body).into_owned()));
     }
     let (symbol, registered) = mime_lookup(&content_type)?;
@@ -233,7 +247,8 @@ mod tests {
     }
 
     /// Replays testdata/webhook_cases.json and compares with what `Webhook#deliver` did in the
-    /// reference (testdata/webhook_expected.json, from testdata/oracle/webhook.rb).
+    /// reference (testdata/webhook_expected.json, from testdata/oracle/webhook.rb), except that
+    /// `empty-text`, `error-html`, `created-text` and `refused` are answered as current Rails does.
     #[tokio::test(flavor = "multi_thread")]
     async fn delivers_like_the_reference() {
         let cases: Vec<Value> = serde_json::from_str(include_str!("testdata/webhook_cases.json")).unwrap();
@@ -277,9 +292,6 @@ mod tests {
                     serde_json::json!({ "status": delivery.status, "reply": reply })
                 }
                 Err(WebhookError::InvalidMimeType(_)) => serde_json::json!({ "error": "Mime::Type::InvalidMimeType", "reply": null }),
-                Err(WebhookError::Http(HttpError::Io(e))) if e.kind() == std::io::ErrorKind::ConnectionRefused => {
-                    serde_json::json!({ "error": "Errno::ECONNREFUSED", "reply": null })
-                }
                 Err(error) => serde_json::json!({ "error": error.to_string(), "reply": null }),
             };
             let reply = &expected["reply"];
@@ -339,6 +351,33 @@ mod tests {
         assert_eq!(resolver.lookups(), ["bots.internal"]);
         assert_eq!(*dialer.dialed.lock().unwrap(), ["10.0.0.7:8080".parse().unwrap()]);
         assert_eq!(server.received()[0].header("Host"), Some("bots.internal:8080"));
+    }
+
+    /// A bot that can't be reached replies that it failed to respond.
+    #[tokio::test]
+    async fn answers_for_a_bot_that_cant_be_reached() {
+        let failed = WebhookDelivery { status: None, reply: WebhookReply::Text("Failed to respond".into()) };
+        let nowhere = network(
+            Arc::new(FakeResolver::new([])),
+            Arc::new(MappingDialer { public: HashSet::new(), to: "127.0.0.1:9".parse().unwrap(), dialed: Mutex::new(Vec::new()) }),
+        );
+        assert_eq!(deliver(&nowhere, "http://bots.internal/hook", "{}".into()).await.unwrap(), failed, "unresolvable");
+
+        // One that hangs up without an answer, and one that doesn't speak TLS
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap();
+        tokio::spawn(async move { while listener.accept().await.is_ok() {} });
+        let net = crate::integrations::net::Network::system();
+        for scheme in ["http", "https"] {
+            assert_eq!(deliver(&net, &format!("{scheme}://{address}/hook"), "{}".into()).await.unwrap(), failed, "{scheme}");
+        }
+    }
+
+    #[test]
+    fn posts_nothing_for_a_blank_reply() {
+        for (name, content_type, body) in [("blank", "text/plain", " \r\n"), ("no-image", "image/jpeg", "")] {
+            assert_eq!(reply(200, Some(content_type.into()), body.into()).unwrap(), WebhookReply::None, "{name}");
+        }
     }
 
     /// An endpoint that keeps sending never trips the 7-second read timeout, but the delivery as a

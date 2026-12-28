@@ -9,6 +9,8 @@ export default class extends Controller {
   #disconnected = true
   #connection = 0
   #discardDirectEditor = false
+  #readAt = new Map()
+  #unreadAt = new Map()
 
   async connect() {
     this.element.addEventListener("turbo:click", this.#directNavigation)
@@ -35,10 +37,14 @@ export default class extends Controller {
     this.read({ detail: { roomId: Current.room.id } })
   }
 
-  read({ detail: { roomId } }) {
+  read({ detail: { roomId, at } }) {
     const room = this.#findRoomTarget(roomId)
 
-    if (room) {
+    if (at) {
+      this.#keepLatest(this.#readAt, roomId, at)
+    }
+
+    if (room && !this.#unreadSince(roomId, at)) {
       room.classList.remove(this.unreadClass)
       this.dispatch("read", { detail: { targetId: roomId } })
     }
@@ -90,16 +96,34 @@ export default class extends Controller {
     this.#disconnected = true
   }
 
-  #unread({ roomId }) {
+  #unread({ roomId, at }) {
     const unreadRoom = this.#findRoomTarget(roomId)
 
+    this.#keepLatest(this.#unreadAt, roomId, at)
+
     if (unreadRoom) {
-      if (Current.room.id != roomId) {
+      if (Current.room.id != roomId && !this.#readSince(roomId, at)) {
         unreadRoom.classList.add(this.unreadClass)
       }
 
       this.dispatch("unread", { detail: { targetId: unreadRoom.id } })
     }
+  }
+
+  // Notices fan out one member at a time, so one can arrive after the member has already
+  // read the room in another tab. It still reorders the room, but doesn't mark it unread.
+  #readSince(roomId, at) {
+    return Number(at) <= this.#readAt.get(Number(roomId))
+  }
+
+  // Nor does a read notice clear the mark of a message that came after the read. Opening the room here, which has no
+  // time, always does.
+  #unreadSince(roomId, at) {
+    return at && Number(at) < this.#unreadAt.get(Number(roomId))
+  }
+
+  #keepLatest(times, roomId, at) {
+    times.set(Number(roomId), Math.max(Number(at), times.get(Number(roomId)) ?? 0))
   }
 
   #findRoomTarget(roomId) {

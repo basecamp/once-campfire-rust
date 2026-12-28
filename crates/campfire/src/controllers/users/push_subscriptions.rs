@@ -6,8 +6,8 @@ pub mod test_notifications;
 use std::collections::HashMap;
 use std::sync::Mutex;
 
-use campfire_db::{CachedStatements, Connection, PushSubscription};
-use campfire_kit::{Ctx, Error, ParamMap, Result, StatusCode, format, permit_keys};
+use campfire_db::{CachedStatements, Connection, PushSubscription, Session, Tx};
+use campfire_kit::{Ctx, ParamMap, Result, StatusCode, format, permit_keys};
 use campfire_views::users;
 use ruby_compat::integer_cast;
 use rusqlite::OptionalExtension;
@@ -38,39 +38,48 @@ pub async fn create(c: &mut Ctx) -> Result {
         let params = params.clone();
         c.app().read(move |conn| find_by(conn, user_id, &params)).await?
     };
-    match existing {
-        // Existing endpoints must pass current validations
-        Some(subscription) => {
-            if validate(&subscription).await.is_empty() {
-                let id = subscription.id;
-                c.app().write(move |tx| presenters::accounts::touch(tx.conn(), "push_subscriptions", id, tx.now())).await?;
-                Ok(c.head(StatusCode::OK))
-            } else {
-                Ok(c.head(StatusCode::UNPROCESSABLE_ENTITY))
-            }
-        }
+    let value = |key: &str| params.get(key).and_then(|p| p.to_s());
+    let subscription = existing.unwrap_or_else(|| {
+        PushSubscription::new(
+            user_id,
+            value("endpoint").as_deref(),
+            value("p256dh_key").as_deref(),
+            value("auth_key").as_deref(),
+            c.request.user_agent(),
+        )
+    });
+    // Existing endpoints must pass current validations too
+    let resolved = resolve_endpoint(&subscription).await;
+    let resolve = move |host: &str| resolved.get(host).cloned().flatten();
+    if !subscription.validate(&resolve).is_empty() {
+        return Ok(c.head(StatusCode::UNPROCESSABLE_ENTITY));
+    }
+
+    let session_id = concerns::require_current_session(c)?.id;
+    let registered = c.app().write(move |tx| register_while_signed_in(tx, session_id, subscription, &params, &resolve)).await?;
+    Ok(c.head(if registered { StatusCode::OK } else { StatusCode::UNAUTHORIZED }))
+}
+
+/// A password change ends every session and subscription. A request that authenticated just before
+/// it mustn't put a subscription back, so the session is checked in the write that saves it. So is
+/// the endpoint, for two tabs posting at once to register it once.
+fn register_while_signed_in(
+    tx: &mut Tx<'_>,
+    session_id: i64,
+    subscription: PushSubscription,
+    params: &ParamMap,
+    resolve: &dyn Fn(&str) -> Option<String>,
+) -> campfire_db::Result<bool> {
+    if !Session::exists(tx.conn(), session_id)? {
+        return Ok(false);
+    }
+    match find_by(tx.conn(), subscription.user_id, params)? {
+        Some(existing) => presenters::accounts::touch(tx.conn(), "push_subscriptions", existing.id, tx.now())?,
         None => {
-            let value = |key: &str| params.get(key).and_then(|p| p.to_s());
-            let subscription = PushSubscription::new(
-                user_id,
-                value("endpoint").as_deref(),
-                value("p256dh_key").as_deref(),
-                value("auth_key").as_deref(),
-                c.request.user_agent(),
-            );
-            let resolved = resolve_endpoint(&subscription).await;
-            let result = c
-                .app()
-                .db
-                .write(move |tx| PushSubscription::create(tx, &subscription, &|host| resolved.get(host).cloned().flatten()))
-                .await;
-            match result {
-                Ok(_) => Ok(c.head(StatusCode::OK)),
-                Err(campfire_db::Error::RecordInvalid(_)) => Ok(c.head(StatusCode::UNPROCESSABLE_ENTITY)),
-                Err(error) => Err(Error::internal(error)),
-            }
+            PushSubscription::create(tx, &subscription, resolve)?;
         }
     }
+    Ok(true)
 }
 
 /// `@push_subscriptions.destroy_by(id: params[:id])`
@@ -114,12 +123,6 @@ fn find_by(conn: &Connection, user_id: i64, params: &ParamMap) -> campfire_db::R
     id.map(|id| PushSubscription::find(conn, id)).transpose()
 }
 
-/// `subscription.valid?`
-async fn validate(subscription: &PushSubscription) -> campfire_db::Errors {
-    let resolved = resolve_endpoint(subscription).await;
-    subscription.validate(&|host| resolved.get(host).cloned().flatten())
-}
-
 /// `RestrictedHTTP::PrivateNetworkGuard.resolve(endpoint_uri.host)`, done ahead of the (synchronous)
 /// validation for the one host it asks about: a first pass records the host, then it's resolved.
 async fn resolve_endpoint(subscription: &PushSubscription) -> HashMap<String, Option<String>> {
@@ -135,4 +138,47 @@ async fn resolve_endpoint(subscription: &PushSubscription) -> HashMap<String, Op
         resolved.insert(host, ip);
     }
     resolved
+}
+
+#[cfg(test)]
+mod tests {
+    use campfire_db::{User, UserChanges};
+    use campfire_kit::Param;
+
+    use super::*;
+    use crate::controllers::presenters::test_support::TestApp;
+
+    const KEYS: [(&str, &str); 3] = [("endpoint", "https://fcm.googleapis.com/fcm/send/late"), ("p256dh_key", "key"), ("auth_key", "auth")];
+
+    #[tokio::test]
+    async fn a_browser_registers_once_and_only_while_its_session_lasts() {
+        let Some(app) = TestApp::boot().await else { return };
+        let register = |tx: &mut Tx<'_>, user: &User, session_id: i64| {
+            let [endpoint, p256dh, auth] = KEYS.map(|(_, value)| Some(value));
+            let subscription = PushSubscription::new(user.id, endpoint, p256dh, auth, Some("test"));
+            let mut params = ParamMap::new();
+            for (key, value) in KEYS {
+                params.insert(key, Param::Str(value.into()));
+            }
+            register_while_signed_in(tx, session_id, subscription, &params, &|_| Some("93.184.216.34".into()))
+        };
+        app.db()
+            .write(move |tx| {
+                let mut user = User::active(tx.conn())?.into_iter().find(|user| user.password_digest.is_some()).unwrap();
+                PushSubscription::for_user(tx.conn(), user.id)?.iter().try_for_each(|subscription| subscription.destroy(tx))?;
+                let session = Session::start(tx, &user, None, None)?.unwrap();
+
+                assert!(register(tx, &user, session.id)?);
+                assert!(register(tx, &user, session.id)?);
+                assert_eq!(PushSubscription::for_user(tx.conn(), user.id)?.len(), 1);
+
+                let digest = campfire_db::PasswordDigest::create(&uuid::Uuid::new_v4().to_string(), 4).unwrap();
+                user.update(tx, UserChanges { password_digest: Some(digest), ..UserChanges::default() })?;
+                assert!(!register(tx, &user, session.id)?);
+                assert!(PushSubscription::for_user(tx.conn(), user.id)?.is_empty());
+                Ok(())
+            })
+            .await
+            .unwrap();
+    }
 }

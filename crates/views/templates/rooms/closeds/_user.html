@@ -1,5 +1,5 @@
 {#- reference/app/views/rooms/closeds/_user.html.erb -#}
-<li class="flex align-center gap margin-none" data-value="{{ user.name.to_lowercase() }}">
+<li class="flex align-center gap margin-none" data-value="{{ user.name.to_lowercase() }}" role="listitem">
   <figure class="avatar flex-item-no-shrink" style="--avatar-size: 4ch;">
     <a title="{{ user.title }}" class="btn avatar" data-turbo-frame="_top" href="{{ user.path() }}"><img aria-hidden="true" loading="lazy" src="{{ user.avatar_url }}" width="48" height="48" /></a>
   </figure>

@@ -98,7 +98,12 @@ impl TestApp {
     /// A session cookie for the fixture user (`cookies.signed[:session_token]`).
     pub async fn cookie_for(&self, user: &str) -> String {
         let user_id = id(user);
-        let session = self.db.write(move |tx| Session::start(tx, user_id, Some("test"), Some("8.8.8.8"))).await.unwrap().unwrap();
+        let session = self
+            .db
+            .write(move |tx| Session::start(tx, &campfire_db::User::find(tx.conn(), user_id)?, Some("test"), Some("8.8.8.8")))
+            .await
+            .unwrap()
+            .unwrap();
         self.cookie_with_token(&session.token)
     }
 
@@ -145,6 +150,12 @@ impl TestApp {
         self.db.read(move |conn| Membership::find_by_room_and_user(conn, room_id, user_id)).await.unwrap()
     }
 
+    pub async fn membership_unread(&self, room: &str, user: &str, unread_at: Option<Timestamp>) {
+        let ids = (unread_at, id(room), id(user));
+        let sql = r#"UPDATE "memberships" SET "unread_at" = ? WHERE "room_id" = ? AND "user_id" = ?"#;
+        assert_eq!(self.db.write(move |tx| Ok(tx.conn().execute(sql, ids)?)).await.unwrap(), 1);
+    }
+
     pub async fn message(&self, label: &str) -> Message {
         let message_id = id(label);
         self.db.read(move |conn| Message::find(conn, message_id)).await.unwrap()
@@ -161,7 +172,7 @@ pub struct FakePartials;
 
 impl Partials for FakePartials {
     fn message(&self, message: &Message) -> String {
-        format!(r#"<div id="message_{}">message {}</div>"#, message.client_message_id, message.id)
+        format!(r#"<div id="message_{0}">message {0}</div>"#, message.id)
     }
     fn message_presentation(&self, message: &Message) -> String {
         format!("<div>presentation {} & more</div>", message.id)

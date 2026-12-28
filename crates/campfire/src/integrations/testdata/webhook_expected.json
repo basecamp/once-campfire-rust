@@ -181,11 +181,7 @@
   },
   {
     "status": 200,
-    "reply": {
-      "text_b64": "",
-      "encoding": "UTF-8",
-      "valid": true
-    },
+    "reply": null,
     "name": "empty-text",
     "requests": [
       {
@@ -461,13 +457,7 @@
   },
   {
     "status": 500,
-    "reply": {
-      "attachment": {
-        "filename": "attachment.html",
-        "content_type": "text/html",
-        "body_b64": "SW50ZXJuYWwgRXJyb3Ih"
-      }
-    },
+    "reply": null,
     "name": "error-html",
     "requests": [
       {
@@ -549,13 +539,7 @@
   },
   {
     "status": 201,
-    "reply": {
-      "attachment": {
-        "filename": "attachment.text",
-        "content_type": "text/plain",
-        "body_b64": "Y3JlYXRlZA=="
-      }
-    },
+    "reply": null,
     "name": "created-text",
     "requests": [
       {
@@ -808,9 +792,13 @@
     ]
   },
   {
-    "error": "Errno::ECONNREFUSED",
-    "reply": null,
+    "reply": {
+      "text_b64": "RmFpbGVkIHRvIHJlc3BvbmQ=",
+      "encoding": "UTF-8",
+      "valid": true
+    },
     "name": "refused",
-    "requests": []
+    "requests": [],
+    "status": null
   }
 ]

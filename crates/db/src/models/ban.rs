@@ -50,14 +50,17 @@ impl Ban {
         Ok(Self { id, user_id, ip_address: ip_address.into(), created_at: now, updated_at: now })
     }
 
+    /// `Ban.public_address?(ip_address)`, or `None` if it isn't an address.
+    pub fn is_public_address(ip_address: &str) -> Option<bool> {
+        parse_ipaddr(ip_address).map(|ip| !(is_loopback(ip) || is_private(ip) || is_link_local(ip)))
+    }
+
     /// `ip_address_is_public`
     pub fn validate(ip_address: &str) -> Errors {
         let mut errors = Errors::default();
-        match parse_ipaddr(ip_address) {
-            Some(ip) if is_loopback(ip) || is_private(ip) || is_link_local(ip) => {
-                errors.add("ip_address", "cannot be a private or internal IP address")
-            }
-            Some(_) => {}
+        match Self::is_public_address(ip_address) {
+            Some(true) => {}
+            Some(false) => errors.add("ip_address", "cannot be a private or internal IP address"),
             None => errors.add("ip_address", "is not a valid IP address"),
         }
         errors

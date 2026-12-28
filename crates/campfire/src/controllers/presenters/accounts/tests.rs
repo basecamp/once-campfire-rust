@@ -275,6 +275,17 @@ async fn a_rails_issued_session_cookie_continues_on_rust() {
 }
 
 #[tokio::test]
+async fn a_direct_upload_cant_claim_to_be_analyzed() {
+    let Some(test) = boot_seed("default").await else { return };
+    let mut browser = test.browser("198.51.100.10");
+    browser.sign_in("david@37signals.com").await;
+    let create = r#"{"blob":{"filename":"a.gif","byte_size":5,"checksum":"1B2M2Y8AsgTpgAmY7PhCfg==","content_type":"image/gif","metadata":{"analyzed":true,"identified":true,"composed":true,"width":1}}}"#;
+    let reply = browser.request(Method::POST, "/rails/active_storage/direct_uploads", &[], Some(("application/json", create.into()))).await;
+    assert_eq!(reply.status, StatusCode::OK, "{}", reply.text());
+    assert!(reply.text().contains(r#""metadata":{"width":1}"#), "{}", reply.text());
+}
+
+#[tokio::test]
 async fn direct_uploads_are_refused_past_the_body_limit() {
     let Some(test) = boot_seed("default").await else { return };
     let mut browser = test.browser("198.51.100.10");
@@ -343,6 +354,87 @@ async fn transfers_sign_in_on_another_device() {
     assert_eq!(stranger.form("put", bogus, &[]).await.status, StatusCode::BAD_REQUEST);
 }
 
+async fn transfer_path(browser: &mut Browser<'_>, page: &str) -> String {
+    let html = browser.get(page).await.text();
+    let at = html.find("/session/transfers/").expect("transfer link");
+    html[at..].split('"').next().unwrap().to_string()
+}
+
+#[tokio::test]
+async fn changing_the_password_signs_out_everywhere_else() {
+    let Some(test) = boot_seed("default").await else { return };
+    let email = test.label("emails.kevin");
+    let mut browser = test.browser("198.51.100.30");
+    let mut other = test.browser("198.51.100.31");
+    let mut admin = test.browser("198.51.100.32");
+    browser.sign_in(&email).await;
+    other.sign_in(&email).await;
+    admin.sign_in(&test.label("emails.david")).await;
+    let link = transfer_path(&mut admin, &format!("/users/{}", test.label("users.kevin"))).await;
+
+    browser.get("/users/me/profile").await.assert_form("/users/me/profile");
+    let change =
+        |current: &'static str| [("user[password_challenge]", current), ("user[password]", "a new password"), ("user[name]", "Kev")];
+    for (current, alert) in [("", "Enter your current password to change it."), ("wrong", "That isn&#39;t your current password.")] {
+        let reply = browser.form("patch", "/users/me/profile", &change(current)).await;
+        assert_redirect(&reply, "http://campfire.test/users/me/profile");
+        let profile = browser.get("/users/me/profile").await.text();
+        assert!(profile.contains(alert), "{profile}");
+        assert!(!profile.contains(r#"value="Kev""#), "nothing is saved");
+    }
+    assert_eq!(other.get("/users/me/profile").await.status, StatusCode::OK);
+
+    let session = |html: &str| html.split_once("push-subscription-sync-session-value=\"").unwrap().1.split('"').next().unwrap().to_string();
+    let named = session(&browser.get("/users/me/profile").await.text());
+    assert_eq!(session(&browser.get("/users/me/profile").await.text()), named);
+    let before = browser.cookies.clone();
+    let reply = browser.form("patch", "/users/me/profile", &change(PASSWORD)).await;
+    assert_redirect(&reply, "http://campfire.test/users/me/profile");
+    let profile = browser.get("/users/me/profile").await;
+    assert_eq!(profile.status, StatusCode::OK);
+    assert!(profile.text().contains(r#"value="Kev""#));
+    assert_ne!(session(&profile.text()), named);
+
+    // The other browser, this one's previous session and earlier sign-in links are signed out.
+    assert_redirect(&other.get("/users/me/profile").await, "http://campfire.test/session/new");
+    let mut previous = test.browser("198.51.100.33");
+    previous.cookies = before;
+    assert_redirect(&previous.get("/users/me/profile").await, "http://campfire.test/session/new");
+    let mut phone = test.browser("198.51.100.34");
+    phone.get(&link).await.assert_form(&link);
+    assert_eq!(phone.form("put", &link, &[]).await.status, StatusCode::BAD_REQUEST);
+
+    // A link made since works, and so does the new password only.
+    let link = transfer_path(&mut admin, &format!("/users/{}", test.label("users.kevin"))).await;
+    assert_redirect(&phone.form("put", &link, &[]).await, "http://campfire.test/");
+    let mut again = test.browser("198.51.100.35");
+    again.get("/session/new").await.assert_form("/session");
+    let old = again.form("post", "/session", &[("email_address", &email), ("password", PASSWORD)]).await;
+    assert_eq!(old.status, StatusCode::UNAUTHORIZED);
+    let new = again.form("post", "/session", &[("email_address", &email), ("password", "a new password")]).await;
+    assert_eq!(new.status, StatusCode::FOUND);
+}
+
+#[tokio::test]
+async fn limits_attempts_at_the_current_password() {
+    let Some(test) = boot_seed("default").await else { return };
+    let mut browser = test.browser("198.51.100.36");
+    browser.sign_in(&test.label("emails.kevin")).await;
+    browser.get("/users/me/profile").await.assert_form("/users/me/profile");
+    for attempt in 1..=11 {
+        // The eleventh has the right one.
+        let current = if attempt <= 10 { "wrong" } else { PASSWORD };
+        let fields = [("user[password_challenge]", current), ("user[password]", "a new password")];
+        assert_redirect(&browser.form("patch", "/users/me/profile", &fields).await, "http://campfire.test/users/me/profile");
+        let alert = if attempt <= 10 { "That isn&#39;t your current password." } else { "Too many attempts. Try again in a few minutes." };
+        let profile = browser.get("/users/me/profile").await.text();
+        assert!(profile.contains(alert), "attempt {attempt}: {profile}");
+    }
+    // Other changes don't need it.
+    browser.form("patch", "/users/me/profile", &[("user[name]", "Kev")]).await;
+    assert!(browser.get("/users/me/profile").await.text().contains(r#"value="Kev""#));
+}
+
 // --- Joining and first run -------------------------------------------------------------------------
 
 #[tokio::test]
@@ -403,13 +495,26 @@ async fn administers_the_account() {
     assert_redirect(&admin.form("post", "/account/join_code", &[]).await, "http://campfire.test/account/edit");
     assert!(!admin.get("/account/edit").await.text().contains(&test.label("join_codes.signal")));
 
-    // Custom styles.
+    // Custom styles, in a stylesheet that pages link when there are any.
+    let link = |page: Reply| {
+        page.text().split_once(r#"href="/account/custom_styles?v="#).map(|(_, rest)| rest.split('"').next().unwrap().to_string())
+    };
+    assert_eq!(link(admin.get("/account/edit").await), None);
     let page = admin.get("/account/custom_styles/edit").await;
     assert_eq!(page.status, StatusCode::OK);
     page.assert_form("/account/custom_styles");
     let reply = admin.form("patch", "/account/custom_styles", &[("account[custom_styles]", "body { --x: 1 }")]).await;
     assert_redirect(&reply, "http://campfire.test/account/custom_styles/edit");
-    assert!(admin.get("/account/custom_styles/edit").await.text().contains("<style data-turbo-track=\"reload\">body { --x: 1 }</style>"));
+    let page = admin.get("/account/custom_styles/edit").await;
+    assert!(!page.text().contains("<style"));
+    let version = link(page).expect("a link to the styles");
+    let styles = test.browser("198.51.100.23").get(&format!("/account/custom_styles?v={version}")).await;
+    assert_eq!((styles.status, styles.text().as_str()), (StatusCode::OK, "body { --x: 1 }"));
+    assert_eq!(styles.header("content-type"), Some("text/css; charset=utf-8"));
+    assert_eq!(styles.header("cache-control"), Some("max-age=300, public, stale-while-revalidate=604800"));
+    let etag = styles.header("etag").unwrap().to_string();
+    let again = admin.request(Method::GET, "/account/custom_styles", &[("if-none-match", &etag)], None).await;
+    assert_eq!(again.status, StatusCode::NOT_MODIFIED);
 
     // The next page of people, as a turbo stream.
     let page = admin.request(Method::GET, "/account/users?page=2", &[("accept", "text/vnd.turbo-stream.html")], None).await;
@@ -434,7 +539,9 @@ async fn manages_bots() {
     admin.sign_in(&test.label("emails.david")).await;
     let index = admin.get("/account/bots").await;
     assert_eq!(index.status, StatusCode::OK);
-    assert!(index.text().contains(&test.label("bot_keys.bender")));
+    let key = test.label("bot_keys.bender");
+    assert!(index.text().contains(&format!("/{key}/messages")));
+    assert!(index.text().contains(&format!("Authorization: Bearer {key}")));
 
     let new = admin.get("/account/bots/new").await;
     new.assert_form("/account/bots");
@@ -534,23 +641,23 @@ async fn bans_and_unbans() {
     assert_redirect(&admin.form("delete", &action, &[]).await, &format!("http://campfire.test/users/{jz}"));
 }
 
-/// `bans.create!` refuses a private address, which Rails answers with a 422 (`RecordInvalid`), and
-/// nothing of the ban is kept.
+/// A ban can't hold a private address, and the user is banned without it.
 #[tokio::test]
-async fn a_ban_from_a_private_address_is_unprocessable() {
+async fn someone_who_signed_in_from_a_private_address_can_be_banned() {
     let Some(test) = boot_seed("default").await else { return };
     let jz: i64 = test.label("users.jz").parse().unwrap();
     let db = &test.booted.app.db;
-    db.write(move |tx| campfire_db::Session::start(tx, jz, None, Some("192.168.1.20")).map(|_| ())).await.unwrap();
+    db.write(move |tx| campfire_db::Session::start(tx, &campfire_db::User::find(tx.conn(), jz)?, None, Some("192.168.1.20")).map(|_| ()))
+        .await
+        .unwrap();
 
     let mut admin = test.browser("198.51.100.18");
     admin.sign_in(&test.label("emails.david")).await;
     let reply = admin.form("post", &format!("/users/{jz}/ban"), &[]).await;
-    assert_eq!(reply.status, StatusCode::UNPROCESSABLE_ENTITY);
-    assert!(reply.text().contains("That didn’t work (422)"), "{}", reply.text());
+    assert_redirect(&reply, &format!("http://campfire.test/users/{jz}"));
 
     let user = db.read(move |conn| campfire_db::User::find(conn, jz)).await.unwrap();
-    assert_eq!(user.status, campfire_db::Status::Active);
+    assert_eq!(user.status, campfire_db::Status::Banned);
     let bans = db.read(move |conn| Ok(conn.query_row("SELECT COUNT(*) FROM bans WHERE user_id = ?", [jz], |row| row.get::<_, i64>(0))?));
     assert_eq!(bans.await.unwrap(), 0);
 }
@@ -568,6 +675,16 @@ async fn autocompletes_users() {
     assert!(json.header("x-total-count").is_some());
     let users: serde_json::Value = serde_json::from_slice(&json.body).unwrap();
     assert!(users.as_array().unwrap().iter().all(|user| user["avatar_url"].as_str().unwrap().starts_with("http://campfire.test/users/")));
+    // In any script, whatever the case
+    let kevin: i64 = test.label("users.kevin").parse().unwrap();
+    let rename = "UPDATE users SET name = 'Давид Straße' WHERE id = ?";
+    test.booted.app.db.write(move |tx| Ok(tx.conn().execute(rename, [kevin])?)).await.unwrap();
+    for query in ["%D0%B4%D0%B0%D0%B2", "%D0%94%D0%90%D0%92", "STRASSE"] {
+        let found = browser.get(&format!("/autocompletable/users.json?query={query}")).await;
+        let users: serde_json::Value = serde_json::from_slice(&found.body).unwrap();
+        let names: Vec<_> = users.as_array().unwrap().iter().map(|user| user["name"].as_str().unwrap()).collect();
+        assert_eq!(names, ["Давид Straße"], "{query}");
+    }
     assert_eq!(browser.get("/autocompletable/users?room_id=999999").await.status, StatusCode::NOT_FOUND);
 }
 
@@ -584,4 +701,44 @@ async fn qr_codes_and_the_pwa() {
     assert_eq!((manifest.status, manifest.header("content-type")), (StatusCode::OK, Some("application/json; charset=utf-8")));
     let worker = browser.get("/service-worker.js").await;
     assert_eq!((worker.status, worker.header("content-type")), (StatusCode::OK, Some("text/javascript; charset=utf-8")));
+}
+
+/// The account settings list every administrator and a page of members, and the next page carries
+/// on from it, banned members included for an administrator.
+#[tokio::test]
+async fn account_members_are_listed_a_page_at_a_time() {
+    let Some(test) = boot_seed("default").await else { return };
+    let db = &test.booted.app.db;
+    db.write(|tx| {
+        tx.conn().execute_batch(
+            "WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 501)
+             INSERT INTO users (name, email_address, role, status, created_at, updated_at)
+             SELECT 'Member ' || i, 'member' || i || '@example.com', 0, CASE WHEN i = 7 THEN 2 ELSE 0 END, '2026-01-01 00:00:00', '2026-01-01 00:00:00' FROM n",
+        )?;
+        Ok(())
+    })
+    .await
+    .unwrap();
+    let listed = |html: String| -> Vec<i64> {
+        html.split(r#"href="/users/"#).skip(1).filter_map(|rest| rest.split('"').next()?.parse().ok()).collect()
+    };
+    let expected = |statuses: &'static str| async move {
+        let sql = format!("SELECT id FROM users WHERE role != 2 AND status IN ({statuses}) ORDER BY id");
+        db.read(move |conn| Ok(conn.prepare(&sql)?.query_map([], |row| row.get::<_, i64>(0))?.collect::<Result<Vec<_>, _>>()?))
+            .await
+            .unwrap()
+    };
+
+    for (email, statuses) in [("david@37signals.com", "0, 2"), ("jz@37signals.com", "0")] {
+        let mut browser = test.browser("198.51.100.22");
+        browser.sign_in(email).await;
+        let mut first = listed(browser.get("/account/edit").await.text());
+        let next = browser.request(Method::GET, "/account/users?page=2", &[("accept", "text/vnd.turbo-stream.html")], None).await;
+        assert_eq!(next.status, StatusCode::OK);
+        let next = listed(next.text());
+        assert!(!next.is_empty(), "{email}");
+        first.extend(next);
+        first.sort();
+        assert_eq!(first, expected(statuses).await, "{email}");
+    }
 }

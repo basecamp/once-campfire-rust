@@ -8,17 +8,18 @@ use campfire_views::accounts;
 use ruby_compat::integer_cast;
 
 use crate::app::AppCtx;
-use crate::concerns::{self, Before};
+use crate::concerns::{self, Before, current_user};
 use crate::controllers::presenters;
 use crate::controllers::presenters::pagination::Page;
 use crate::controllers::presenters::view_context::Layout;
 
-/// `set_page_and_extract_portion_from User.active.ordered.without_bots, per_page: 500`,
+/// `set_page_and_extract_portion_from User.visible_to(Current.user).ordered.member, per_page: 500`,
 /// rendered as `index.turbo_stream.erb` (the only template, so other formats are 406).
 pub async fn index(c: &mut Ctx) -> Result {
     concerns::before_actions(c, Before::default()).await?;
     c.respond_to(&[&format::TURBO_STREAM])?;
-    let users = c.app().read_offloaded(User::active_ordered_without_bots).await?;
+    let can_administer = current_user(c).is_some_and(|user| user.can_administer(None, false));
+    let users = c.app().read_offloaded(move |conn| presenters::accounts::account_users(conn, can_administer, Role::Member)).await?;
     let page = Page::new(c.param_str("page"), users.len() as i64, &[500]);
     let secrets = c.app().secrets.clone();
     let users: Vec<_> = page.records(&users).iter().map(|user| presenters::user_summary(&secrets, user)).collect();

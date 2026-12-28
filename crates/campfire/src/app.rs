@@ -14,7 +14,7 @@ use std::time::Duration;
 
 use axum::Router;
 use axum::middleware::Next;
-use campfire_db::{Connection, Database, Tx};
+use campfire_db::{Connection, Database, EventSink, Tx};
 use campfire_kit::exceptions::ErrorPages;
 use campfire_kit::{Ctx, Kit, KitConfig, SharedClock};
 use campfire_storage::{DiskService, Storage};
@@ -168,6 +168,10 @@ pub async fn boot(config: Config) -> anyhow::Result<Booted> {
     // Room::PushMessageJob and Bot::WebhookJob
     crate::integrations::register_jobs(&mut registry);
     let runner = jobs::start(queue, app.clone(), registry, app.config.job_concurrency);
+    // The rooms the last run was still deleting when it stopped.
+    for room_id in app.db.read(campfire_db::Room::deleted_ids).await? {
+        app.jobs.emit(campfire_db::Event::DestroyRoom { room_id });
+    }
 
     let kit = Kit::new(kit_config, app.secrets.clone(), clock, app.clone());
     let router = router(&app, kit);
@@ -201,7 +205,12 @@ async fn dispatch_with_fragment_cache(c: &mut Ctx) -> campfire_kit::Result {
     let snapshot = crate::response_cache::Snapshot::capture(c);
     c.set_current(snapshot);
     let cache = crate::response_cache::fragments(c);
-    Scoped::new(cache, controllers::dispatch(c)).await
+    match Scoped::new(cache, controllers::dispatch(c)).await {
+        Ok(response) => Ok(crate::content_security_policy::apply(c, response)),
+        // A before action's page, such as the one for too many sign-in attempts.
+        Err(campfire_kit::Error::Halt(response)) => campfire_kit::halt(crate::content_security_policy::apply(c, *response)),
+        Err(error) => Err(error),
+    }
 }
 
 /// `ActionDispatch::Static`: serve `public/` (including digested `/assets`) before routing.

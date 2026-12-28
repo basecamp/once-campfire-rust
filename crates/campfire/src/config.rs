@@ -45,6 +45,9 @@ pub struct Config {
     pub vapid_subject: String,
     /// `DISABLE_SSL` present: no `assume_ssl`, no `force_ssl`.
     pub disable_ssl: bool,
+    /// `DISABLE_CONTENT_SECURITY_POLICY=true`: pages may load scripts from anywhere, for an install
+    /// whose proxy or customization adds some.
+    pub disable_content_security_policy: bool,
     /// `Rails.application.config.app_version`
     pub app_version: String,
     /// `Rails.application.config.git_revision`
@@ -131,6 +134,7 @@ impl Config {
             vapid_private_key: present("VAPID_PRIVATE_KEY"),
             vapid_subject: present("VAPID_SUBJECT").unwrap_or_else(|| default_vapid_subject(present("TLS_DOMAIN"))),
             disable_ssl: present("DISABLE_SSL").is_some(),
+            disable_content_security_policy: get("DISABLE_CONTENT_SECURITY_POLICY").as_deref() == Some("true"),
             app_version: present("APP_VERSION").or_else(|| present("GIT_REVISION")).unwrap_or_else(|| "0".into()),
             git_revision: get("GIT_REVISION"),
             environment,
@@ -209,6 +213,14 @@ mod tests {
         let config = config(&[("SECRET_KEY_BASE", "abc"), ("APP_VERSION", ""), ("GIT_REVISION", "abc123")]).unwrap();
         assert_eq!(config.app_version, "abc123");
         assert_eq!(config.git_revision.as_deref(), Some("abc123"));
+    }
+
+    #[test]
+    fn the_content_security_policy_is_disabled_by_true_alone() {
+        for (value, disabled) in [("true", true), ("false", false), ("1", false)] {
+            let config = config(&[("SECRET_KEY_BASE", "abc"), ("DISABLE_CONTENT_SECURITY_POLICY", value)]).unwrap();
+            assert_eq!(config.disable_content_security_policy, disabled, "{value}");
+        }
     }
 
     #[test]

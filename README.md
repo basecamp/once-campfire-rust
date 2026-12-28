@@ -103,18 +103,46 @@ behavior changes and compatibility limits are listed below.
 
 - **WebSockets:** `permessage-deflate` without context takeover compresses each broadcast once
   for all subscribers. Decoded messages remain identical.
+- **Scripts:** pages run only the app's own, those under `/assets/` and the import map's.
+  `DISABLE_CONTENT_SECURITY_POLICY=true` allows others, for a proxy or customization that adds some.
+- **Uploads** that aren't images, video, audio, PDFs or plain text are served as
+  `application/octet-stream`.
 - **CSRF:** `Sec-Fetch-Site` replaces tokens. Writes accept `same-origin` and `same-site`, reject
   `cross-site` and missing headers over HTTPS with 422, and retain the `Origin` check. Plain HTTP
   accepts missing headers with `SameSite=Lax` cookies. Pages omit CSRF tags and fields; old tabs
   still work, but HTTPS forms require a browser that sends the header (Safari 16.4 or newer).
 - **Jobs:** Redis and Resque are replaced by in-process queues with `JOB_CONCURRENCY` workers per
   job kind. Queued pushes and webhooks are lost on a crash; slow webhooks don't block pushes.
-- **Push:** invalid VAPID keys disable push at boot. Subscriptions survive TLS/configuration
-  failures and are deleted only on 404/410 or an invalid subscription P-256 key. Notification
-  bodies are truncated with an ellipsis at 3 KB and titles at 256 bytes. `VAPID_SUBJECT` is configurable.
-  Delivery timeouts are 10 seconds per connect/read and 30 seconds overall.
+- **Push:** a browser that can't reach a push service gets a notice that says so. Messages notify
+  active users only. Invalid VAPID keys disable push at boot.
+  Subscriptions survive TLS/configuration failures and are deleted only on 404/410 or an invalid
+  subscription P-256 key. Notification bodies are truncated with an ellipsis at 3 KB and titles at
+  256 bytes. `VAPID_SUBJECT` is configurable. Delivery timeouts are 10 seconds per connect/read and
+  30 seconds overall.
+- **Markup:** the inline boost link opens the keyboard on a phone, the administrator's email link has only
+  the address, and member lists, editors and the ping field have the roles and names screen readers
+  need.
+- **Styles:** failed messages and hidden rooms are easier to read, long drafts scroll after 15 lines, and
+  a message editor's menus show above the messages after it.
+- **Composer:** each message is posted with its own request, once the one before it is answered or
+  after ten seconds, and one that fails, or a file that does, is marked failed without stopping the
+  rest. Posting to a room that's gone answers 404, with a stream when the request asks for one.
+- **Unread rooms:** the notices the sidebar gets say when the room was read, or its message posted, so
+  one that arrives late doesn't mark a room that was read since. Members who aren't in the room and
+  have nothing unread in it get none. Reading a room closes the notifications this browser shows for
+  it, which say what room they're from.
+- **Refreshing a room:** a page that reconnects says which messages it shows, and those deleted
+  meanwhile are removed from it. When it missed more than a page of new ones, it's told so and loads
+  the rest in order.
+- **Replies:** the quoted copy of a message shows a mention as its plain text.
+- **Message elements:** ids such as `message_1` come from the message's record id rather than its
+  `client_message_id`, which is in `data-client-message-id`.
 - **Sessions:** a session starts, and is accepted on requests, uploads and Cable connections,
   only while its user is active.
+- **Deleting a room** takes it away from its members at once, closing their connections so they
+  reconnect without it. A job then deletes its messages, one transaction each. One cut short by a
+  restart goes on at the next boot, from the `deleted_rooms` table this app adds.
+- **Bans:** banning someone skips the private addresses they signed in from, which a ban can't hold.
 - **Cookies:** sessions are written only on change and deleted when empty; `last_room` only on
   change. `session_token` is re-signed on the hourly activity refresh, retaining its rolling
   20-year expiry. Other authenticated reads avoid the database writer.
@@ -142,7 +170,13 @@ behavior changes and compatibility limits are listed below.
   deleted if saving fails. The redundant MD5 reread is skipped; analysis, variants, posters and
   client direct-upload checksums still validate files. At most four media jobs run off the database
   writer. Variants/posters are saved already analyzed; concurrent transforms keep the first saved
-  result and delete duplicates. ffmpeg posters time out at 60 seconds, ffprobe at 30.
+  result and delete duplicates. ffmpeg posters time out at 10 seconds, ffprobe at 30.
+- **Previews** are made when a message is posted, or a bot replaces its file, for pictures and
+  videos of up to 250 million pixels in the formats ffmpeg is told to read. A file that can't have
+  one is posted without it, a larger avatar or logo shows as initials or the default logo, and only
+  previews already made are served.
+- **Uploads:** a file is written beside its place and moved there once it's whole and checked.
+- **File links:** a file's disk URL lasts a day, not five minutes, so a paused video can go on.
 - **Request limits:** non-file-upload bodies and direct uploads are capped at 16 MiB (413).
   Nonnumeric direct-upload sizes and oversized QR codes return 422. Page numbers cap at a billion.
 - **Cable limits:** 64 subscriptions per connection, 4 KiB identifiers and 1 MiB messages.
@@ -151,20 +185,32 @@ behavior changes and compatibility limits are listed below.
 - **Unfurling:** 10 seconds overall, 5 per connect/read, at most 16 concurrent unfurls, and only
   the first 256 attributes of a `meta` tag are read. Timed-out pages unfurl nothing.
 - **Webhooks:** 60 seconds overall, 7 per connect/read. Replies over 100 MB after decompression
-  fail delivery without posting a response.
+  fail delivery without posting a response. A bot that can't be reached replies "Failed to
+  respond"; a blank answer or a status other than 200 posts nothing.
+- **Bot API:** bots can send their key in an `Authorization: Bearer` header to
+  `/rooms/:room_id/bot/messages`, which keeps it out of request logs, instead of in the path.
+  Webhooks get that path as `room.api_path`, and the bots page shows both ways.
+  A blank edit gets 422, like a blank post, and a body that isn't UTF-8 gets 400.
 - **Front server:** `TARGET_PORT` binds loopback and enforces front-server timeouts and
   `MAX_REQUEST_BODY`. Cache keys count toward `CACHE_SIZE`, preserve raw paths/queries, skip URIs
   over 2 KB and forward range requests. Idle HTTP/1 connections close at the shorter of
   `HTTP_IDLE_TIMEOUT` and `HTTP_READ_TIMEOUT` until request headers arrive (30 seconds with defaults,
   60 with image settings); HTTP/2 uses the idle timeout. Response header lines containing DEL are omitted.
 - **Passwords:** bcrypt runs outside database connections/transactions. Unknown emails still
-  perform one bcrypt check.
+  perform one bcrypt check. Changing a password takes the current one, limited like signing in. It
+  ends the user's sessions and sign-in links and removes their push subscriptions; the changing
+  browser gets a new session, and browsers post their subscription again once per session.
 - **JSON:** floats use the shortest equivalent digits. The web app manifest properly JSON-escapes
   account names and URLs.
 - **Search:** words are literal full-text terms, including `NOT`, `AND`, `OR` and `NEAR`.
   The newest 100 matches are selected by message id, as in current Rails. Imported messages
   with creation times out of id order follow id order in search. A bounded global scan
   falls back to a membership-scoped query when most recent matches are inaccessible.
+- **People:** the account settings list every administrator and a page of members at a time, with
+  banned members on every page for administrators. Filtering people by name ignores case in every
+  script, not just ASCII.
+- **Custom styles** are a stylesheet at `/account/custom_styles`, which pages link when there are
+  any, rather than a `<style>` element in the page.
 - **Routes and UI:** `/rooms/directs/:id` redirects to the room; infinite `Accept` q-values sort
   first or last by sign; EdgeHTML install instructions include the missing image; the new-ping
   picker requests JSON so suggestions appear.
@@ -177,8 +223,9 @@ behavior changes and compatibility limits are listed below.
   embedded in message bodies, which the composer can't create, render ☒.
 - **Malformed rich text:** plain-text extraction failures are logged and use empty text or an
   attachment filename; messages are still indexed, pushed, broadcast and sent to bots. Bodies
-  beyond 400 nesting levels or 400 attributes per element are stored unchanged with empty plain
-  text. These messages render as unrenderable.
+  beyond 400 nesting levels or 400 attributes per element, or over Nokogiri 1.19.8's limit on
+  reopened formatting tags, are stored unchanged with empty plain text. These messages render as
+  unrenderable.
 - **Not ported:** Active Storage streaming's duplicate `session_token` cookie or legacy AES-CBC
   cookies; Campfire uses AES-GCM.
 

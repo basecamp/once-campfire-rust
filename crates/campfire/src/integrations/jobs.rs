@@ -82,6 +82,7 @@ async fn deliver_webhook(app: App, event: Event) -> anyhow::Result<()> {
                 &*db.env().rich_text,
                 &message,
                 &campfire_routes::room_bot_messages(room.id, bot.bot_key()),
+                &campfire_routes::room_bot_api_messages(room.id),
                 &campfire_routes::room_at_message(room.id, message.id),
             )?;
             Ok(Some((bot, room, webhook.url, payload)))
@@ -128,7 +129,7 @@ async fn create_attachment_reply(app: &App, room: &Room, bot: &User, attachment:
             Message::create(tx, NewMessage { room_id, creator_id, client_message_id: None, body: None, attachment_blob_id: Some(blob_id) })
         })
         .await?;
-    process_attachment(app, blob).await.map_err(|e| anyhow!("{e:?}"))?;
+    process_attachment(app, blob).await;
     let id = message.id;
     Ok(app.db.read(move |conn| Message::find(conn, id)).await?)
 }
@@ -144,7 +145,7 @@ async fn broadcast_create(app: &App, room: &Room, message: &Message) -> anyhow::
         let account = campfire_db::Account::first(conn)?;
         let html = renderer.render(&app, account.as_ref(), |ctx| views::message(ctx, &view));
         let partials = Rendered { message: Some(html), ..Rendered::default() };
-        app.broadcasts.message_create(conn, &room, &message, &partials)
+        app.broadcasts.message_create(conn, &room, &message, app.db.env().now(), &partials)
     })
     .await?;
     Ok(())

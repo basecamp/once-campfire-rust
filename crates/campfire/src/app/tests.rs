@@ -402,7 +402,7 @@ async fn blob_redirects_to_a_signed_disk_url() {
 
     let redirect = send(router, get(redirect_path)).await;
     assert_eq!(redirect.status, StatusCode::FOUND);
-    assert_eq!(redirect.header("cache-control"), Some("max-age=300, private"));
+    assert_eq!(redirect.header("cache-control"), Some("max-age=86400, private"));
     let location = redirect.header("location").unwrap().to_string();
     assert!(location.starts_with("http://campfire.test/rails/active_storage/disk/"), "{location}");
     assert!(location.ends_with(&format!("/{filename}")), "{location}");
@@ -414,6 +414,19 @@ async fn blob_redirects_to_a_signed_disk_url() {
     assert_eq!(file.header("content-type"), Some("image/jpeg"));
     assert_eq!(file.header("content-disposition").map(|d| d.starts_with("inline;")), Some(true));
     assert!(!file.body.is_empty());
+
+    // A browser playing a video keeps asking at this URL
+    let app = &test.booted.app;
+    let encoded_key = disk_path.split('/').nth(4).unwrap();
+    let valid_after = |hours| {
+        campfire_storage::disk::decode_verified_key(
+            &app.storage.verifier,
+            encoded_key,
+            app.clock.now() + jiff::SignedDuration::from_hours(hours),
+        )
+    };
+    assert!(valid_after(23).is_some());
+    assert!(valid_after(25).is_none());
 
     let tampered = redirect_path.replacen("--", "--0", 1);
     let bad = send(router, get(&tampered)).await;

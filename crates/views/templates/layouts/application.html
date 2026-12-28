@@ -23,7 +23,7 @@
     {{ h::builder_tag("link", h::attrs().attr("rel", "apple-touch-icon").attr("href", ctx.account.logo_url.as_str())) }}
 
     {{ h::raw(ctx.stylesheet_tags) }}
-    {{ h::custom_styles_tag(ctx) }}
+    {{ h::custom_styles_link_tag(ctx) }}
 
     {{ h::raw(ctx.importmap_tags) }}
 
@@ -37,8 +37,8 @@
 
 {% let notice = ctx.flash_notice.as_ref().or(ctx.flash_alert.as_ref()) %}{% if let Some(notice) = notice %}      <div class="flash" data-controller="element-removal" data-action="animationend->element-removal#remove">
         <div class="flash__inner shadow" style="{% if ctx.flash_alert.is_some() %}--flash-background: var(--color-negative){% endif %}">
-{% if ctx.flash_alert.is_some() %}            {{ h::image_tag(ctx, "alert.svg", h::attrs().aria("hidden", true).size(24).class("colorize--white")) }}</span>
-{% else %}            {{ h::image_tag(ctx, "check.svg", h::attrs().aria("hidden", true).size(24).class("colorize--white")) }}</span>
+{% if ctx.flash_alert.is_some() %}            {{ h::image_tag(ctx, "alert.svg", h::attrs().aria("hidden", true).size(24).class("colorize--white")) }}
+{% else %}            {{ h::image_tag(ctx, "check.svg", h::attrs().aria("hidden", true).size(24).class("colorize--white")) }}
 {% endif %}        </div>
         <span class="for-screen-reader" role="alert" aria-atomic="true">{{ notice }}</span>
       </div>
@@ -54,6 +54,8 @@
 
     {% include "layouts/_lightbox.html" %}
 
+{% if let Some(session) = ctx.session_marker.as_deref() %}    <div hidden data-controller="push-subscription-sync" data-push-subscription-sync-url-value="{{ h::routes::user_push_subscriptions() }}" data-push-subscription-sync-session-value="{{ session }}"></div>
+{% endif %}
     <a href="https://once.com" id="app-logo" target="_blank" aria-label="Once software from 37signals home page">
       {{ h::image_tag(ctx, "campfire-icon.png", h::attrs().alt("Campfire logo").attr("width", 256).attr("height", 216)) }}
     </a>

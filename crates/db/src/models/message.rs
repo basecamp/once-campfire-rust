@@ -1,6 +1,8 @@
 //! `reference/app/models/message.rb` and `message/*.rb` (Attachment, Mentionee, Pagination,
 //! Searchable; Broadcasts belong to the app).
 
+use std::collections::HashSet;
+
 use rusqlite::{Connection, params};
 
 use crate::database::Tx;
@@ -15,6 +17,9 @@ use crate::time::Timestamp;
 pub const PAGE_SIZE: i64 = 40;
 
 const RECORD_TYPE: &str = "Message";
+
+/// How many ids a query takes at once, within SQLite's limit of 32,766 bound values.
+const MESSAGE_IDS_BATCH: usize = 1_000;
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct Message {
@@ -175,6 +180,15 @@ impl Message {
         query_all(conn, &sql, params![room_id, time], Self::from_row)
     }
 
+    /// `room.messages.created_since(time).paged?`: whether more were created than that page holds.
+    pub fn created_since_paged(conn: &Connection, room_id: i64, time: Timestamp) -> Result<bool> {
+        sql::exists(
+            conn,
+            &format!(r#"SELECT 1 FROM "messages" WHERE "messages"."room_id" = ? AND (created_at > ?) LIMIT 1 OFFSET {PAGE_SIZE}"#),
+            params![room_id, time],
+        )
+    }
+
     /// `room.messages.without(excluding).page_updated_since(time)`
     pub fn page_updated_since(conn: &Connection, room_id: i64, time: Timestamp, excluding: &[i64]) -> Result<Vec<Self>> {
         let sql = page_updated_since_sql(excluding.len());
@@ -182,6 +196,20 @@ impl Message {
         values.extend(excluding.iter().map(|id| rusqlite::types::Value::from(*id)));
         values.push(time.to_db().into());
         Ok(reversed(query_all(conn, &sql, rusqlite::params_from_iter(values), Self::from_row)?))
+    }
+
+    /// `ids - room.messages.where(id: ids).ids`: those of `ids` that aren't messages of the room.
+    pub fn ids_missing_from_room(conn: &Connection, room_id: i64, ids: Vec<i64>) -> Result<Vec<i64>> {
+        let mut found = HashSet::new();
+        for ids in ids.chunks(MESSAGE_IDS_BATCH) {
+            let sql = format!(
+                r#"SELECT "messages"."id" FROM "messages" WHERE "messages"."room_id" = ? AND "messages"."id" IN ({})"#,
+                placeholders(ids.len())
+            );
+            let values = rusqlite::params_from_iter(std::iter::once(&room_id).chain(ids));
+            found.extend(query_all(conn, &sql, values, |row| row.get::<_, i64>(0))?);
+        }
+        Ok(ids.into_iter().filter(|id| !found.contains(id)).collect())
     }
 
     /// `room.messages.before(message).exists?`
@@ -248,9 +276,10 @@ impl Message {
     // Creating, updating, destroying
 
     /// `room.messages.create!` (or `create_with_attachment!` given a blob). Inside the
-    /// transaction: the message, its body (which touches the message), its attachment, and
-    /// the room touch. After commit: the search index, then `room.receive` (unread
-    /// memberships and the push job).
+    /// transaction: the message, its body (which touches the message), its attachment, the room
+    /// touch, the search index, and `room.receive` (unread memberships, and the push job after
+    /// commit). As in current Campfire, so a message is never saved without its search entry or
+    /// its members marked unread.
     pub fn create(tx: &mut Tx<'_>, attributes: NewMessage) -> Result<Self> {
         let now = tx.now();
         let client_message_id = attributes.client_message_id.unwrap_or_else(sql::uuid);
@@ -282,11 +311,8 @@ impl Message {
         }
         Room::touch(tx, message.room_id)?;
 
-        let committed = message.clone();
-        tx.after_commit(move |tx| {
-            committed.create_in_index(tx)?;
-            Room::receive(tx, committed.room_id, &committed)
-        });
+        message.create_in_index(tx)?;
+        Room::receive(tx, message.room_id, &message)?;
         Ok(message)
     }
 

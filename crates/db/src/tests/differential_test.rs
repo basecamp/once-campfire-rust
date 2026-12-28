@@ -80,7 +80,7 @@ fn run_scenario(t: &TestDb) {
         mm.disconnected(tx)
     });
     t.write(|tx| Room::find_or_create_direct_for(tx, &[id("jz"), id("kevin")], id("david")).map(|_| ()));
-    t.write(|tx| Session::start(tx, id("kevin"), Some("x"), Some("8.8.8.8")).map(|_| ()));
+    t.write(|tx| Session::start(tx, &crate::User::find(tx.conn(), id("kevin"))?, Some("x"), Some("8.8.8.8")).map(|_| ()));
     t.write(|tx| User::find(tx.conn(), id("kevin"))?.ban(tx));
     t.write(|tx| User::find(tx.conn(), id("kevin"))?.unban(tx));
     t.write(|tx| User::find(tx.conn(), id("jz"))?.remove_banned_content(tx).map(|_| ()));

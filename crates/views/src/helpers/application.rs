@@ -31,10 +31,10 @@ pub fn script_aware_action_cable_meta_tag(ctx: &ViewContext) -> Html {
     builder_tag("meta", attrs().name("action-cable-url").attr("content", ctx.cable_url.as_str()))
 }
 
-/// `custom_styles_tag`: the account's CSS, unescaped.
-pub fn custom_styles_tag(ctx: &ViewContext) -> Html {
-    match &ctx.custom_styles {
-        Some(styles) => content_tag("style", attrs().data("turbo_track", "reload"), styles),
+/// `custom_styles_link_tag`: a link to the account's CSS.
+pub fn custom_styles_link_tag(ctx: &ViewContext) -> Html {
+    match &ctx.custom_styles_path {
+        Some(path) => builder_tag("link", attrs().attr("rel", "stylesheet").attr("href", path.as_str()).data("turbo_track", "reload")),
         None => Safe(String::new()),
     }
 }

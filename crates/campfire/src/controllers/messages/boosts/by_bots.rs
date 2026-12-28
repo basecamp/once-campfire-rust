@@ -20,7 +20,7 @@ pub async fn create(c: &mut Ctx) -> Result {
     before_actions(c, before()).await?;
     let message = set_message(c).await?;
     // ensure_content_present
-    let content = raw_request_body(c);
+    let content = raw_request_body(c)?;
     if is_blank(&content) {
         return halt(concerns::head(StatusCode::UNPROCESSABLE_ENTITY));
     }

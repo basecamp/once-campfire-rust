@@ -40,6 +40,9 @@ pub struct Notification {
     pub body: String,
     pub path: String,
     pub badge: i64,
+    /// Neither for the test notification.
+    pub room_id: Option<i64>,
+    pub at: Option<Timestamp>,
     pub subscription: PushSubscription,
 }
 
@@ -51,15 +54,23 @@ impl Notification {
             body: payload.body.clone(),
             path: payload.path.clone(),
             badge: subscription.badge(conn)?,
+            room_id: Some(payload.room_id),
+            at: Some(payload.at),
             subscription: subscription.clone(),
         })
     }
 
     /// `encoded_message`: `JSON.generate` (plain JSON, no HTML escaping).
     pub fn encoded_message(&self) -> String {
+        let data = serde_json::json!({
+            "path": self.path,
+            "badge": self.badge,
+            "room_id": self.room_id,
+            "at": self.at.map(Timestamp::to_f),
+        });
         serde_json::json!({
             "title": self.title,
-            "options": { "body": self.body, "icon": ICON_PATH, "data": { "path": self.path, "badge": self.badge } }
+            "options": { "body": self.body, "icon": ICON_PATH, "data": data }
         })
         .to_string()
     }
@@ -214,6 +225,8 @@ pub async fn deliver_test_notification(
         body: uuid::Uuid::new_v4().to_string(),
         path: path.to_string(),
         badge,
+        room_id: None,
+        at: None,
         subscription: subscription.clone(),
     };
     notification.deliver(net, vapid).await.map(|_| ())

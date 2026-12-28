@@ -13,10 +13,11 @@
 
 use std::sync::LazyLock;
 
-use campfire_db::{Account, User};
+use campfire_db::{Account, Session, User};
 use campfire_kit::{Ctx, Error, Format, Response, Result, StatusCode, format};
 use campfire_views::recorded::RecordedPage;
 use campfire_views::{AccountSummary, CurrentUser, Platform, ViewContext};
+use sha2::{Digest, Sha256};
 
 use crate::app::AppCtx;
 use crate::concerns;
@@ -26,7 +27,7 @@ use crate::concerns;
 pub struct Layout {
     pub current_user: Option<CurrentUser>,
     pub account: AccountSummary,
-    pub custom_styles: Option<String>,
+    pub custom_styles_path: Option<String>,
     pub platform: Platform,
     pub last_room_visited_id: Option<i64>,
     pub vapid_public_key: Option<String>,
@@ -62,7 +63,7 @@ impl Layout {
         Ok(Self {
             current_user: user.as_ref().map(|user| current_user(&secrets, user)),
             account: account_summary(account.as_ref(), has_logo),
-            custom_styles: account.and_then(|account| account.custom_styles),
+            custom_styles_path: account.as_ref().and_then(super::accounts::fresh_custom_styles_path),
             platform: super::accounts::platform(c),
             last_room_visited_id,
             vapid_public_key: app.vapid_public_key(),
@@ -91,12 +92,13 @@ impl Layout {
             asset_path: &asset_path,
             importmap_tags: campfire_assets::javascript_importmap_tags(),
             stylesheet_tags: &stylesheets.html,
-            custom_styles: self.custom_styles.clone(),
+            custom_styles_path: self.custom_styles_path.clone(),
             cable_url: "/cable".into(),
             base_url,
             request_url,
             referrer,
             last_room_visited_id: self.last_room_visited_id,
+            session_marker: concerns::current_session(c).map(session_marker),
             app_version: self.app_version.clone(),
         };
         render(&ctx).map_err(Error::internal)
@@ -130,6 +132,12 @@ pub fn stylesheet_tags() -> &'static campfire_assets::StylesheetTags {
     static TAGS: LazyLock<campfire_assets::StylesheetTags> =
         LazyLock::new(|| campfire_assets::stylesheet_link_tag_all(&[("data-turbo-track", "reload")]));
     &TAGS
+}
+
+/// The creation time keeps an id reused by a new database from looking like the same session.
+fn session_marker(session: &Session) -> String {
+    let session = format!("push-subscription-session-{}-{}", session.id, session.created_at.jiff().as_microsecond());
+    hex::encode(Sha256::digest(session.as_bytes()))
 }
 
 /// `Current.user` as the layout's meta tags and helpers see it.

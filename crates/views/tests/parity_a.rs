@@ -11,8 +11,15 @@ use campfire_views::*;
 use support::dom::{diff, normalize_html};
 use support::facts::*;
 
+/// The reference has the account's custom styles in the page, not in a stylesheet of their own.
+fn with_linked_custom_styles(html: &str) -> String {
+    let Some((before, rest)) = html.split_once(r#"<style data-turbo-track="reload">"#) else { return html.into() };
+    let (_, after) = rest.split_once("</style>").unwrap();
+    format!(r#"{before}<link rel="stylesheet" href="/account/custom_styles?v=1" data-turbo-track="reload" />{after}"#)
+}
+
 fn assert_parity(name: &str, ext: &str, rendered: String) {
-    let expected = normalize_html(&golden(name, ext));
+    let expected = normalize_html(&with_linked_custom_styles(&golden(name, ext)));
     let actual = normalize_html(&rendered);
     if let Some(report) = diff(&expected, &actual) {
         let out = golden_dir().join("../../../../../target/views-a/out");
@@ -307,8 +314,20 @@ fn users_profiles_show() {
             .render()
             .unwrap()
         });
-        assert_parity(name, "html", html);
+        assert_parity(name, "html", without_current_password(html));
     }
+}
+
+/// Leaves out the profile form's current password field, which the reference doesn't have
+/// (README, Known differences).
+fn without_current_password(mut html: String) -> String {
+    let field = html.find(r#"name="user[password_challenge]""#).expect("a current password field");
+    assert!(html[field..].contains(r#"name="user[password]""#), "before the new one");
+    let start = html[..field].rfind(r#"<div class="flex align-center gap">"#).unwrap();
+    let end = field + html[field..].find("</div>").unwrap() + "</div>".len();
+    let removed: String = html.drain(start..end).collect();
+    assert!(removed.contains(r#"autocomplete="current-password""#) && removed.contains("Enter your current password"), "{removed}");
+    html
 }
 
 #[test]

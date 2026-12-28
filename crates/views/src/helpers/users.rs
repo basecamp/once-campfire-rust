@@ -70,13 +70,35 @@ pub fn button_to_direct_room_with(ctx: &ViewContext, user_id: impl std::borrow::
     )
 }
 
-/// The bot curl commands in `accounts/bots/_bot`.
-pub fn curl_text_line(url: impl AsRef<str>) -> String {
-    format!("curl -d 'Hello!' {}", url.as_ref())
+/// `accounts/bots/_curl_command`'s locals.
+pub struct CurlCommand {
+    pub icon: &'static str,
+    pub label: String,
+    pub command: String,
 }
 
-pub fn curl_upload_line(url: impl AsRef<str>) -> String {
-    format!("curl -F \"attachment=@/path/to/file\" {}", url.as_ref())
+/// The curl commands in `accounts/bots/_bot`, with the bot's key in the URL and in a header.
+pub fn curl_commands(ctx: &ViewContext, room_id: impl std::borrow::Borrow<i64>, bot_key: &str) -> [(&'static str, [CurlCommand; 2]); 2] {
+    let room_id = *room_id.borrow();
+    let commands = |place: &str, text: String, upload: String| {
+        [
+            CurlCommand {
+                icon: "messages-outlined.svg",
+                label: format!("curl command for posting messages, key in {place}"),
+                command: text,
+            },
+            CurlCommand { icon: "attachment.svg", label: format!("curl command for posting attachments, key in {place}"), command: upload },
+        ]
+    };
+    let with_key = ctx.url(&campfire_routes::room_bot_messages(room_id, bot_key));
+    let without_key = ctx.url(&campfire_routes::room_bot_api_messages(room_id));
+    let by_url = commands("the URL", format!("curl -d 'Hello!' {with_key}"), format!("curl -F \"attachment=@/path/to/file\" {with_key}"));
+    let by_header = commands(
+        "a header",
+        format!("curl -H 'Authorization: Bearer {bot_key}' -d 'Hello!' {without_key}"),
+        format!("curl -H \"Authorization: Bearer {bot_key}\" -F \"attachment=@/path/to/file\" {without_key}"),
+    );
+    [("Key in the URL", by_url), ("Key in a header", by_header)]
 }
 
 /// `account_logo_tag(style:)`. A nil style leaves a trailing space in the class.
@@ -105,13 +127,13 @@ pub fn sidebar_turbo_frame_tag(src: Option<&str>, content: &str) -> Html {
 pub fn sidebar_turbo_frame_options(src: Option<&str>) -> AttrsView<'_> {
     let data = AttrsView::with_capacity(7)
         .attr("data-turbo-permanent", true)
-        .attr("data-controller", "rooms-list read-rooms turbo-frame")
+        .attr("data-controller", "rooms-list read-rooms room-notifications turbo-frame")
         .attr("data-rooms-list-unread-class", "unread")
         // html_safe in the reference so "->" isn't escaped
         .attr(
             "data-action",
             AttrValue::Safe(
-                "presence:present@window->rooms-list#read read-rooms:read->rooms-list#read turbo:frame-load->rooms-list#loaded refresh-room:visible@window->turbo-frame#reload",
+                "presence:present@window->rooms-list#read read-rooms:read->rooms-list#read presence:present@window->room-notifications#close read-rooms:read->room-notifications#close turbo:frame-load->rooms-list#loaded refresh-room:visible@window->turbo-frame#reload",
             ),
         );
     turbo_frame_options("user_sidebar", src, Some("_top"), data)

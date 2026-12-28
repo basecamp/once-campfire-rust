@@ -8,8 +8,8 @@
 //! if the process crashes, which the plan accepts. On shutdown the runner stops taking new work,
 //! performs what's queued and waits for it up to a deadline.
 //!
-//! Handlers are looked up in a [`Registry`]. Core registers `RemoveBannedContent` and
-//! `PurgeBlob`; integrations register `PushMessage` and `DeliverWebhook` through
+//! Handlers are looked up in a [`Registry`]. Core registers `RemoveBannedContent`,
+//! `DestroyRoom` and `PurgeBlob`; integrations register `PushMessage` and `DeliverWebhook` through
 //! `crate::integrations::register_jobs`. `DisconnectUser` is not a job in Rails (it's a
 //! synchronous Action Cable broadcast), so it goes straight to the cable server.
 
@@ -36,14 +36,21 @@ pub enum JobKind {
     PushMessage,
     DeliverWebhook,
     RemoveBannedContent,
+    DestroyRoom,
     PurgeBlob,
     /// Work enqueued with [`Jobs::perform_later`].
     AdHoc,
 }
 
 impl JobKind {
-    const ALL: [JobKind; 5] =
-        [JobKind::PushMessage, JobKind::DeliverWebhook, JobKind::RemoveBannedContent, JobKind::PurgeBlob, JobKind::AdHoc];
+    const ALL: [JobKind; 6] = [
+        JobKind::PushMessage,
+        JobKind::DeliverWebhook,
+        JobKind::RemoveBannedContent,
+        JobKind::DestroyRoom,
+        JobKind::PurgeBlob,
+        JobKind::AdHoc,
+    ];
 
     /// `None` for an event that isn't a job.
     pub fn of(event: &Event) -> Option<Self> {
@@ -51,6 +58,7 @@ impl JobKind {
             Event::PushMessage { .. } => Some(JobKind::PushMessage),
             Event::DeliverWebhook { .. } => Some(JobKind::DeliverWebhook),
             Event::RemoveBannedContent { .. } => Some(JobKind::RemoveBannedContent),
+            Event::DestroyRoom { .. } => Some(JobKind::DestroyRoom),
             Event::PurgeBlob { .. } => Some(JobKind::PurgeBlob),
             Event::DisconnectUser { .. } => None,
         }
@@ -62,6 +70,7 @@ impl JobKind {
             JobKind::PushMessage => "Room::PushMessageJob",
             JobKind::DeliverWebhook => "Bot::WebhookJob",
             JobKind::RemoveBannedContent => "RemoveBannedContentJob",
+            JobKind::DestroyRoom => "Room::DestroyJob",
             JobKind::PurgeBlob => "ActiveStorage::PurgeJob",
             JobKind::AdHoc => "AdHoc",
         }
@@ -82,6 +91,7 @@ impl Registry {
     pub fn with_core_jobs() -> Self {
         let mut registry = Self::default();
         registry.handle(JobKind::RemoveBannedContent, remove_banned_content);
+        registry.handle(JobKind::DestroyRoom, destroy_room);
         registry.handle(JobKind::PurgeBlob, purge_blob);
         registry
     }
@@ -276,8 +286,25 @@ async fn remove_banned_content(app: App, event: Event) -> anyhow::Result<()> {
     for message in messages {
         let (removed, room_id) = (message.clone(), message.room_id);
         app.db.write(move |tx| message.destroy(tx)).await?;
-        let room = app.db.read(move |conn| campfire_db::Room::find(conn, room_id)).await?;
-        app.broadcasts.message_remove(&room, &removed);
+        // The room may have been deleted meanwhile, with no one left to tell.
+        if let Some(room) = app.db.read(move |conn| campfire_db::Room::find_by_id(conn, room_id)).await? {
+            app.broadcasts.message_remove(&room, &removed);
+        }
+    }
+    Ok(())
+}
+
+/// `Room::DestroyJob`: `room.destroy_one_message_at_a_time`, so other writes get through in
+/// between. Any message posted meanwhile goes with the room.
+async fn destroy_room(app: App, event: Event) -> anyhow::Result<()> {
+    let Event::DestroyRoom { room_id } = event else { return Ok(()) };
+    // Offloaded: it reads every message in the room.
+    let messages = app.db.read_offloaded(move |conn| campfire_db::Message::for_room(conn, room_id)).await?;
+    for message in messages {
+        app.db.write(move |tx| message.destroy(tx)).await?;
+    }
+    if let Some(room) = app.db.read(move |conn| campfire_db::Room::find_by_id(conn, room_id)).await? {
+        app.db.write(move |tx| room.destroy(tx)).await?;
     }
     Ok(())
 }

@@ -77,7 +77,7 @@
     <hr class="margin-block separator full-width" style="--border-style: solid">
 
     <menu class="flex flex-column gap margin-none pad">
-      <turbo-frame id="account_users">
+      <turbo-frame id="account_users" role="presentation">
         {% for user in administrators %}{% include "accounts/users/_user.html" %}{% endfor %}
 {% if !administrators.is_empty() && !members.is_empty() %}          <hr class="separator full-width" style="--border-style: solid">
 {% endif %}

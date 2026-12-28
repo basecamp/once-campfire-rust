@@ -20,8 +20,10 @@ use tokio::sync::Semaphore;
 use crate::app::{App, AppCtx};
 use crate::concerns::{find_session_by_cookie, head};
 
-/// `ActiveStorage.service_urls_expire_in`
-const SERVICE_URLS_EXPIRE_IN: i64 = 5 * 60;
+/// `ActiveStorage.service_urls_expire_in`: a day, as in current Campfire. For each piece of a
+/// playing video after the first, a browser asks at the URL the first request was redirected to,
+/// so the video stops once that URL has expired.
+const SERVICE_URLS_EXPIRE_IN: i64 = 24 * 60 * 60;
 /// `http_cache_forever`: `expires_in 100.years`.
 const HUNDRED_YEARS: u64 = 3_155_695_200;
 /// The most image and video jobs (variants, previews, analysis) that run at once.
@@ -45,13 +47,13 @@ pub async fn blobs_proxy(c: &mut Ctx) -> Result {
     let blob = set_blob(c).await?;
     let disposition = c.param_str("disposition").map(str::to_string);
     if let Some(range) = c.request.header("range").filter(|r| !r.trim().is_empty()).map(str::to_string) {
-        return send_blob_byte_range_data(c, &blob, &range);
+        return send_blob_byte_range_data(c, &blob, &range).map(as_download_unless_media);
     }
     if let Some(not_modified) = http_cache_forever(c) {
         return Ok(not_modified);
     }
     let response = send_blob_stream(c, &blob, disposition.as_deref())?;
-    Ok(response.header(header::ACCEPT_RANGES, "bytes"))
+    Ok(as_download_unless_media(response).header(header::ACCEPT_RANGES, "bytes"))
 }
 
 // --- Representations -------------------------------------------------------------------------------
@@ -76,7 +78,7 @@ pub async fn representations_proxy(c: &mut Ctx) -> Result {
         return Ok(not_modified);
     }
     let disposition = c.param_str("disposition").map(str::to_string);
-    send_blob_stream(c, &image, disposition.as_deref())
+    send_blob_stream(c, &image, disposition.as_deref()).map(as_download_unless_media)
 }
 
 /// `ActiveStorage::SetBlob#set_blob`: `Blob.find_signed!(params[:signed_blob_id] || params[:signed_id])`.
@@ -90,9 +92,9 @@ async fn set_blob(c: &mut Ctx) -> Result<Blob> {
     c.app().read(move |conn| Blob::find(conn, blob_id).map_err(storage_error)).await?.ok_or(Error::NotFound)
 }
 
-/// `set_representation`: `@blob.representation(params[:variation_key]).processed`. A bad
-/// variation key is `head :not_found`. Returns the blob that represents it (the variant's or
-/// preview's image).
+/// `ActiveStorageProcessedRepresentations#set_representation`: the app makes the previews it links
+/// to, so a representation is served only once it was made, and is `head :not_found` otherwise, as
+/// for a bad variation key. Returns the blob that represents it (the variant's or preview's image).
 async fn set_representation(c: &mut Ctx, blob: Blob) -> Result<Blob> {
     let storage = c.app().storage.clone();
     let key = c.param_str("variation_key").unwrap_or("").to_string();
@@ -101,7 +103,10 @@ async fn set_representation(c: &mut Ctx, blob: Blob) -> Result<Blob> {
         Err(campfire_storage::Error::InvalidSignature) => return halt(head(StatusCode::NOT_FOUND)),
         Err(error) => return Err(Error::internal(error)),
     };
-    processed_representation(c.app(), blob, variation).await
+    match c.app().read(move |conn| storage.existing_representation(conn, &blob, &variation).map_err(storage_error)).await? {
+        Some(image) => Ok(image),
+        None => halt(head(StatusCode::NOT_FOUND)),
+    }
 }
 
 /// `blob.representation(variation).processed`, reusing an existing variant or preview.
@@ -281,6 +286,23 @@ fn send_blob_stream(c: &mut Ctx, blob: &Blob, disposition: Option<&str>) -> Resu
     Ok(with_disposition(response, disposition, blob))
 }
 
+/// What current Campfire serves an upload as: its own type if it's media, a PDF or plain text, and
+/// `application/octet-stream` otherwise, whatever type its URL was signed with. A response with
+/// several ranges keeps the type that says how to split it.
+fn as_download_unless_media(response: Response) -> Response {
+    let served = |content_type: &str| {
+        let media_type = content_type.split(';').next().unwrap_or("").trim().to_ascii_lowercase();
+        ["image/", "video/", "audio/"].iter().any(|kind| media_type.starts_with(kind))
+            || ["application/pdf", "application/octet-stream", "text/plain", "multipart/byteranges"].contains(&media_type.as_str())
+    };
+    match response.headers.get(header::CONTENT_TYPE) {
+        Some(content_type) if !content_type.to_str().is_ok_and(served) => {
+            response.header(header::CONTENT_TYPE, content_types::BINARY_CONTENT_TYPE)
+        }
+        _ => response,
+    }
+}
+
 /// `send_data`/`send_stream`'s `Content-Disposition` for the blob's sanitized filename.
 fn with_disposition(response: Response, disposition: &str, blob: &Blob) -> Response {
     response.header(header::CONTENT_DISPOSITION, &rails_compat::content_disposition::format(disposition, &blob.filename.sanitized()))
@@ -388,7 +410,7 @@ fn stream_parts(parts: Vec<BodyPart>) -> impl futures_util::Stream<Item = std::i
 /// `ActiveStorage::DiskController#show`, plus the initializer's `after_action` cache header.
 pub async fn disk_show(c: &mut Ctx) -> Result {
     let response = disk_serve(c)?;
-    Ok(response.header(header::CACHE_CONTROL, "max-age=3600, public"))
+    Ok(as_download_unless_media(response).header(header::CACHE_CONTROL, "max-age=3600, public"))
 }
 
 fn disk_serve(c: &mut Ctx) -> Result {
@@ -481,7 +503,7 @@ pub async fn direct_uploads_create(c: &mut Ctx) -> Result {
     }
     let content_type = text("content_type");
     let metadata = match blob_params.get("metadata").and_then(|m| m.as_hash()) {
-        Some(metadata) => Json::parse(&metadata.to_json().to_string()).map_err(Error::internal)?,
+        Some(metadata) => without_protected_metadata(Json::parse(&metadata.to_json().to_string()).map_err(Error::internal)?),
         None => Json::object(),
     };
 
@@ -510,6 +532,16 @@ pub async fn direct_uploads_create(c: &mut Ctx) -> Result {
     let signed_id = paths::signed_blob_id(&storage.verifier, blob.id, None);
     let json = direct_upload_json(&blob, &signed_id, &url, content_type.as_deref());
     Ok(c.render_as(StatusCode::OK, campfire_kit::response::JSON_UTF8, json))
+}
+
+/// `filter_metadata`: `metadata.without(*PROTECTED_METADATA)`.
+fn without_protected_metadata(metadata: Json) -> Json {
+    match metadata {
+        Json::Object(entries) => {
+            Json::Object(entries.into_iter().filter(|(key, _)| !["analyzed", "identified", "composed"].contains(&key.as_str())).collect())
+        }
+        other => other,
+    }
 }
 
 /// `blob.as_json(root: false, methods: :signed_id).merge(direct_upload: { url:, headers: })`
