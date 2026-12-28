@@ -22,7 +22,7 @@ impl PresenceChannel {
         self.with_membership(sub, |membership, tx| membership.present(tx)).await?;
         // `membership.room_id` finds the membership again.
         let room_id = self.membership(sub).await?.room_id;
-        read_room(sub.server(), sub.current_user().id, room_id);
+        read_room(sub.server(), sub.current_user().id, room_id, self.db.env().now());
         Ok(())
     }
 

@@ -5,7 +5,7 @@
 //! `<room gid param>:messages`), symbols themselves. Targets are `dom_id`s: STI rooms use their
 //! own `param_key` (`messages_rooms_open_1`).
 use campfire_cable::turbo::{Action, Target};
-use campfire_db::{Boost, Connection, Involvement, Membership, Message, Room};
+use campfire_db::{Boost, Connection, Involvement, Membership, Message, Room, Timestamp};
 use serde::Serialize;
 
 use super::{Cable, read_rooms, room_gid, unread_rooms, user_gid};
@@ -47,14 +47,15 @@ pub const ROOMS: &str = "rooms";
 pub const MESSAGES: &str = "messages";
 const MAINTAIN_SCROLL: &[(&str, Option<&str>)] = &[("maintain_scroll", Some("true"))];
 
-/// `ActionCable.server.broadcast "user_#{id}_reads", { room_id: }`
-/// (reference/app/channels/presence_channel.rb).
-pub fn read_room(server: &Cable, user_id: i64, room_id: i64) -> usize {
+/// `ActionCable.server.broadcast "user_#{id}_reads", { room_id: , at: }`, as current Rails: the
+/// time lets the sidebar tell a notice older than the read from one for a message posted since.
+pub fn read_room(server: &Cable, user_id: i64, room_id: i64, at: Timestamp) -> usize {
     #[derive(Serialize)]
     struct ReadRoom {
         room_id: i64,
+        at: f64,
     }
-    server.broadcast(&read_rooms::stream_name_for(user_id), &ReadRoom { room_id })
+    server.broadcast(&read_rooms::stream_name_for(user_id), &ReadRoom { room_id, at: at.to_f() })
 }
 
 #[derive(Clone)]
@@ -82,24 +83,37 @@ impl Broadcasts {
 
     // Message::Broadcasts (reference/app/models/message/broadcasts.rb)
 
-    /// `message.broadcast_create`: append the message to the room, then tell every member's
-    /// unread stream (`room.memberships.pluck(:user_id)`). Used by MessagesController#create,
+    /// `message.broadcast_create`: append the message to the room, then tell its members'
+    /// unread streams. Used by MessagesController#create,
     /// Webhook replies, and `Messages::ByBotsController`.
-    pub fn message_create(&self, conn: &Connection, room: &Room, message: &Message, partials: &dyn Partials) -> campfire_db::Result<()> {
+    pub fn message_create(
+        &self,
+        conn: &Connection,
+        room: &Room,
+        message: &Message,
+        now: Timestamp,
+        partials: &dyn Partials,
+    ) -> campfire_db::Result<()> {
         let html = partials.message(message);
         self.to(&Self::room_messages(room), Action::Append, &room_dom_id(room, MESSAGES), Some(&html), &[]);
-        self.unread_room(conn, room)
+        self.unread_room(conn, room, message, now)
     }
 
-    /// `broadcast_unread_room`: `{ roomId: }` to each member's `user_<id>_unreads`.
-    pub fn unread_room(&self, conn: &Connection, room: &Room) -> campfire_db::Result<()> {
+    /// `broadcast_unread_room`: `{ roomId: , at: }` to `user_<id>_unreads`, for the members who
+    /// have the room unread or are in it, as current Rails (`room.memberships.unread.or(connected)`):
+    /// anyone else has read it since, or doesn't list it.
+    pub fn unread_room(&self, conn: &Connection, room: &Room, message: &Message, now: Timestamp) -> campfire_db::Result<()> {
         #[derive(Serialize)]
         struct UnreadRoom {
             #[serde(rename = "roomId")]
             room_id: i64,
+            at: f64,
         }
+        let notice = UnreadRoom { room_id: room.id, at: message.created_at.to_f() };
         for membership in Membership::for_room(conn, room.id)? {
-            self.server.broadcast(&unread_rooms::stream_name_for(membership.user_id), &UnreadRoom { room_id: room.id });
+            if membership.unread() || membership.is_connected(now) {
+                self.server.broadcast(&unread_rooms::stream_name_for(membership.user_id), &notice);
+            }
         }
         Ok(())
     }

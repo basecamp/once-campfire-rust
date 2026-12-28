@@ -22,3 +22,5 @@ directory.
 | `controllers/presence_controller.js` | Counts as present on every subscription, as the server does, and a hidden room is reported absent again after a reconnect |
 | `controllers/refresh_room_controller.js` | The next refresh starts at the last message that arrived while connected. Tries once to reconnect one to two seconds after the connection drops, before Action Cable does, and one drop after another leaves a single timer to go offline. Sends the ids of the messages the page shows, so the refresh removes those deleted meanwhile |
 | `models/message_paginator.js` | A page of messages takes the place of the ones in it that the list already shows, unless one is being edited |
+| `controllers/rooms_list_controller.js` | Waits for the sidebar to finish loading before reloading it on a new cable connection, and keeps a ping being started in place when it's refreshed. An unread notice from before the room's last read, in any tab, moves the room but doesn't mark it unread |
+| `controllers/read_rooms_controller.js` | Passes on when the room was read |

@@ -40,6 +40,11 @@ impl Timestamp {
         self.0.as_microsecond()
     }
 
+    /// `to_f`: seconds since the epoch.
+    pub fn to_f(self) -> f64 {
+        self.as_microsecond() as f64 / 1e6
+    }
+
     pub fn as_second(self) -> i64 {
         self.0.as_second()
     }

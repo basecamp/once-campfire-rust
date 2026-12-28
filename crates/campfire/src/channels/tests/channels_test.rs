@@ -1,5 +1,5 @@
 //! Ports of reference/test/channels/**, plus the channels the reference doesn't test directly.
-use campfire_db::{Session, Status, User, UserChanges};
+use campfire_db::{Session, Status, Timestamp, User, UserChanges};
 use serde_json::json;
 
 use super::support::*;
@@ -120,9 +120,11 @@ async fn presence_subscribes_and_marks_the_membership_connected() {
         .await
         .unwrap();
 
+    app.clock.travel_to(app.now().jiff());
     let presence = room_identifier("PresenceChannel", id("designers"));
     client.confirm(&presence).await;
-    assert_eq!(client.next_text().await, delivery(&reads, &format!(r#"{{"room_id":{}}}"#, id("designers"))));
+    let read = format!(r#"{{"room_id":{},"at":{:?}}}"#, id("designers"), app.now().to_f());
+    assert_eq!(client.next_text().await, delivery(&reads, &read));
 
     let membership = app.membership("designers", "david").await.unwrap();
     assert!(membership.is_connected(app.now()));
@@ -184,11 +186,38 @@ async fn unread_rooms_streams_only_the_subscribers_own_stream() {
     let broadcasts = app.broadcasts.clone();
     let message = app.message("first").await;
     let room = direct.clone();
-    app.db.read(move |conn| broadcasts.message_create(conn, &room, &message, &FakePartials)).await.unwrap();
+    let (now, at) = (app.now(), message.created_at.to_f());
+    app.membership_unread("bender_and_kevin", "kevin", Some(now)).await;
+    app.db.read(move |conn| broadcasts.message_create(conn, &room, &message, now, &FakePartials)).await.unwrap();
 
-    assert_eq!(member.next_text().await, delivery(&unreads, &format!(r#"{{"roomId":{}}}"#, direct.id)));
+    assert_eq!(member.next_text().await, delivery(&unreads, &format!(r#"{{"roomId":{},"at":{at:?}}}"#, direct.id)));
     member.assert_silent().await;
     outsider.assert_silent().await;
+}
+
+/// Someone who read the room and moved on has nothing unread in it; someone in it gets the notice.
+#[tokio::test]
+async fn unread_notices_skip_members_who_have_caught_up() {
+    let app = start().await;
+    let unreads = identifier(json!({ "channel": "UnreadRoomsChannel" }));
+    let mut kevin = app.connect("kevin").await;
+    kevin.confirm(&unreads).await;
+
+    let (room, message, now) = (app.room("bender_and_kevin").await, app.message("first").await, app.now());
+    let broadcasts = app.broadcasts.clone();
+    let notify = async || {
+        let (broadcasts, room, message) = (broadcasts.clone(), room.clone(), message.clone());
+        app.db.read(move |conn| broadcasts.unread_room(conn, &room, &message, now)).await.unwrap();
+    };
+
+    app.membership_unread("bender_and_kevin", "kevin", None).await;
+    notify().await;
+    kevin.assert_silent().await;
+
+    kevin.confirm(&room_identifier("PresenceChannel", room.id)).await;
+    notify().await;
+    let expected = format!(r#"{{"roomId":{},"at":{:?}}}"#, room.id, message.created_at.to_f());
+    assert_eq!(kevin.next_text().await, delivery(&unreads, &expected));
 }
 
 #[tokio::test]
@@ -197,9 +226,14 @@ async fn read_rooms_streams_the_users_reads() {
     let reads = identifier(json!({ "channel": "ReadRoomsChannel" }));
     let mut client = app.connect("jason").await;
     client.confirm(&reads).await;
-    crate::channels::broadcasts::read_room(&app.server, id("jason"), 7);
-    crate::channels::broadcasts::read_room(&app.server, id("david"), 8);
-    assert_eq!(client.next_text().await, delivery(&reads, r#"{"room_id":7}"#));
+    crate::channels::broadcasts::read_room(
+        &app.server,
+        id("jason"),
+        7,
+        "2026-03-01T16:00:00.25Z".parse().map(Timestamp::from_jiff).unwrap(),
+    );
+    crate::channels::broadcasts::read_room(&app.server, id("david"), 8, app.now());
+    assert_eq!(client.next_text().await, delivery(&reads, r#"{"room_id":7,"at":1772380800.25}"#));
     client.assert_silent().await;
 }
 
@@ -391,8 +425,10 @@ async fn performing_subscribed_streams_twice_like_ruby() {
 
     let broadcasts = app.broadcasts.clone();
     let room = app.room("bender_and_kevin").await;
-    app.db.read(move |conn| broadcasts.unread_room(conn, &room)).await.unwrap();
-    let expected = delivery(&unreads, &format!(r#"{{"roomId":{}}}"#, id("bender_and_kevin")));
+    let (message, now) = (app.message("first").await, app.now());
+    let expected = delivery(&unreads, &format!(r#"{{"roomId":{},"at":{:?}}}"#, room.id, message.created_at.to_f()));
+    app.membership_unread("bender_and_kevin", "kevin", Some(now)).await;
+    app.db.read(move |conn| broadcasts.unread_room(conn, &room, &message, now)).await.unwrap();
     assert_eq!(client.next_text().await, expected);
     assert_eq!(client.next_text().await, expected);
 }

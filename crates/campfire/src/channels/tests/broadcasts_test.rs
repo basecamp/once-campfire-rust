@@ -36,7 +36,9 @@ async fn message_broadcasts() {
     let message = app.message("second").await;
 
     let (broadcasts, room, m) = (app.broadcasts.clone(), designers.clone(), message.clone());
-    app.db.read(move |conn| broadcasts.message_create(conn, &room, &m, &FakePartials)).await.unwrap();
+    let now = app.now();
+    app.membership_unread("designers", "kevin", Some(now)).await;
+    app.db.read(move |conn| broadcasts.message_create(conn, &room, &m, now, &FakePartials)).await.unwrap();
     // Independent subscriptions are polled in no set order.
     let mut received = vec![kevin.next_text().await, kevin.next_text().await];
     received.sort();
@@ -48,7 +50,7 @@ async fn message_broadcasts() {
                 designers.id, message.id
             )),
         ),
-        delivery(&unreads, &format!(r#"{{"roomId":{}}}"#, designers.id)),
+        delivery(&unreads, &format!(r#"{{"roomId":{},"at":{:?}}}"#, designers.id, message.created_at.to_f())),
     ];
     expected.sort();
     assert_eq!(received, expected);

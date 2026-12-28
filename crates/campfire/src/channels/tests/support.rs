@@ -150,6 +150,12 @@ impl TestApp {
         self.db.read(move |conn| Membership::find_by_room_and_user(conn, room_id, user_id)).await.unwrap()
     }
 
+    pub async fn membership_unread(&self, room: &str, user: &str, unread_at: Option<Timestamp>) {
+        let ids = (unread_at, id(room), id(user));
+        let sql = r#"UPDATE "memberships" SET "unread_at" = ? WHERE "room_id" = ? AND "user_id" = ?"#;
+        assert_eq!(self.db.write(move |tx| Ok(tx.conn().execute(sql, ids)?)).await.unwrap(), 1);
+    }
+
     pub async fn message(&self, label: &str) -> Message {
         let message_id = id(label);
         self.db.read(move |conn| Message::find(conn, message_id)).await.unwrap()
