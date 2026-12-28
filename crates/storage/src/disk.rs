@@ -11,7 +11,7 @@ use rails_compat::MessageVerifier;
 use crate::disposition::{content_disposition_with, escape_path, escape_segment};
 use crate::filename::Filename;
 use crate::json::Json;
-use crate::key::checksum_file;
+use crate::key::{checksum_file, generate_key};
 use crate::{Error, Result};
 
 #[derive(Clone, Debug)]
@@ -57,28 +57,27 @@ impl DiskService {
         self.root.join(folder_for(key)).join(key)
     }
 
-    /// `upload(key, io, checksum:)`: write, then verify the MD5 and delete on mismatch.
-    pub fn upload(&self, key: &str, mut reader: impl Read, checksum: Option<&str>) -> Result<()> {
+    /// `upload(key, io, checksum:)`, as in current Campfire: the file is written beside its place
+    /// and its MD5 verified there, so nobody opens half of one. When it's uploaded again under the
+    /// same key, whoever is reading the old one keeps it, and a new one that fails leaves it alone.
+    pub fn upload(&self, key: &str, reader: impl Read, checksum: Option<&str>) -> Result<()> {
         let path = self.make_path_for(key)?;
-        let mut file = fs::File::create(&path)?;
-        io::copy(&mut reader, &mut file)?;
-        file.flush()?;
-        drop(file);
-        if let Some(checksum) = checksum {
-            self.ensure_integrity_of(key, checksum)?;
+        let incoming = self.path_for(&format!("{key}.{}", &generate_key()[..8]));
+        let uploaded = write_verified(&incoming, reader, checksum).and_then(|()| Ok(fs::rename(&incoming, &path)?));
+        if uploaded.is_err() {
+            let _ = fs::remove_file(&incoming);
         }
-        Ok(())
+        uploaded
     }
 
     pub fn download(&self, key: &str) -> Result<Vec<u8>> {
         fs::read(self.path_for(key)).map_err(not_found)
     }
 
+    /// With the uploads of it that are still on their way.
     pub fn delete(&self, key: &str) -> Result<()> {
-        match fs::remove_file(self.path_for(key)) {
-            Err(e) if e.kind() != io::ErrorKind::NotFound => Err(e.into()),
-            _ => Ok(()),
-        }
+        self.delete_prefixed(&format!("{key}."))?;
+        Ok(unless_gone(fs::remove_file(self.path_for(key)))?)
     }
 
     /// `delete_prefixed(prefix)`: `rm_rf` everything matching `path_for("#{prefix}*")`.
@@ -90,7 +89,8 @@ impl DiskService {
         for entry in entries.flatten() {
             if entry.file_name().to_string_lossy().starts_with(stem) {
                 let path = entry.path();
-                if path.is_dir() { fs::remove_dir_all(path)? } else { fs::remove_file(path)? }
+                // An upload may have been put in place since it was listed.
+                unless_gone(if path.is_dir() { fs::remove_dir_all(path) } else { fs::remove_file(path) })?;
             }
         }
         Ok(())
@@ -150,13 +150,16 @@ impl DiskService {
         }
         Ok(path)
     }
+}
 
-    fn ensure_integrity_of(&self, key: &str, checksum: &str) -> Result<()> {
-        if checksum_file(&self.path_for(key))? != checksum {
-            self.delete(key)?;
-            return Err(Error::Integrity);
-        }
-        Ok(())
+fn write_verified(path: &Path, mut reader: impl Read, checksum: Option<&str>) -> Result<()> {
+    let mut file = fs::File::create(path)?;
+    io::copy(&mut reader, &mut file)?;
+    file.flush()?;
+    drop(file);
+    match checksum {
+        Some(checksum) if checksum_file(path)? != checksum => Err(Error::Integrity),
+        _ => Ok(()),
     }
 }
 
@@ -194,6 +197,13 @@ fn not_found(e: io::Error) -> Error {
     if e.kind() == io::ErrorKind::NotFound { Error::FileNotFound } else { e.into() }
 }
 
+fn unless_gone(removed: io::Result<()>) -> io::Result<()> {
+    match removed {
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(()),
+        removed => removed,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -212,5 +222,46 @@ mod tests {
 
         service.upload("unchecked", &b"bytes"[..], None).unwrap();
         assert_eq!(service.download("unchecked").unwrap(), b"bytes");
+    }
+
+    fn files(service: &DiskService, key: &str) -> Vec<String> {
+        let folder = service.path_for(key).parent().unwrap().to_path_buf();
+        fs::read_dir(folder).unwrap().map(|entry| entry.unwrap().file_name().into_string().unwrap()).collect()
+    }
+
+    #[test]
+    fn an_upload_again_that_fails_its_check_leaves_the_stored_file_alone() {
+        let root = tempfile::tempdir().unwrap();
+        let service = DiskService::new(root.path(), "local");
+        service.upload("stored", &b"bytes"[..], Some(&checksum(b"bytes"))).unwrap();
+        let mut reading = fs::File::open(service.path_for("stored")).unwrap();
+
+        let damaged = service.upload("stored", &b"damaged"[..], Some(&checksum(b"bytes")));
+        assert!(matches!(damaged, Err(Error::Integrity)), "{damaged:?}");
+        assert_eq!(service.download("stored").unwrap(), b"bytes");
+        assert_eq!(files(&service, "stored"), ["stored"]);
+
+        // Whoever is reading the old one keeps it
+        service.upload("stored", &b"another"[..], None).unwrap();
+        let mut old = Vec::new();
+        reading.read_to_end(&mut old).unwrap();
+        assert_eq!(old, b"bytes");
+        assert_eq!(service.download("stored").unwrap(), b"another");
+    }
+
+    #[test]
+    fn a_file_deleted_while_its_uploaded_stays_deleted() {
+        /// Deletes the file once it's being written.
+        struct Deleting<'a>(&'a DiskService, &'a [u8]);
+        impl Read for Deleting<'_> {
+            fn read(&mut self, buffer: &mut [u8]) -> io::Result<usize> {
+                self.0.delete("late").unwrap();
+                self.1.read(buffer)
+            }
+        }
+        let root = tempfile::tempdir().unwrap();
+        let service = DiskService::new(root.path(), "local");
+        assert!(service.upload("late", Deleting(&service, b"bytes"), None).is_err());
+        assert!(files(&service, "late").is_empty());
     }
 }
