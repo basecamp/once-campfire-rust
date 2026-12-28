@@ -109,7 +109,7 @@ pub fn with_context<R>(name: &str, request: Request, f: impl FnOnce(&ViewContext
         asset_path: &asset_path,
         importmap_tags: facts["importmap_tags"].as_str().unwrap(),
         stylesheet_tags: facts["stylesheet_tags"].as_str().unwrap(),
-        custom_styles: str_of(&account["custom_styles"]),
+        custom_styles_path: str_of(&account["custom_styles"]).map(|_| "/account/custom_styles?v=1".into()),
         cable_url: "/cable".into(),
         request_url: format!("{base_url}{}", case["path"].as_str().unwrap()),
         base_url,

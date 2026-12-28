@@ -64,6 +64,12 @@ pub fn fresh_account_logo_path(account: Option<&Account>, size: Option<&str>) ->
     campfire_routes::fresh_account_logo(v.as_deref(), size)
 }
 
+/// `fresh_custom_styles_path`, when the account has custom styles.
+pub fn fresh_custom_styles_path(account: &Account) -> Option<String> {
+    let styles = account.custom_styles.as_deref().filter(|styles| !styles.trim().is_empty());
+    styles.map(|_| campfire_routes::fresh_custom_styles(&epoch_string(account.updated_at.jiff())))
+}
+
 /// `platform` as the views see it (`ApplicationPlatform.new(request.user_agent)`).
 pub fn platform(c: &Ctx) -> Platform {
     crate::concerns::platform(c).to_view()

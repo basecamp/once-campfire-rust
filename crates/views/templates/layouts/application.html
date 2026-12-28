@@ -23,7 +23,7 @@
     {{ h::builder_tag("link", h::attrs().attr("rel", "apple-touch-icon").attr("href", ctx.account.logo_url.as_str())) }}
 
     {{ h::raw(ctx.stylesheet_tags) }}
-    {{ h::custom_styles_tag(ctx) }}
+    {{ h::custom_styles_link_tag(ctx) }}
 
     {{ h::raw(ctx.importmap_tags) }}
 

@@ -104,6 +104,10 @@ function walk(node: any, depth: number, out: string[], options: NormalizeOptions
   }
   const tag = node.tagName as string
   if (isForgeryToken(tag, node.attrs) || isPushSubscriptionSync(tag, node.attrs)) return
+  if (isCustomStyles(tag, node.attrs)) {
+    out.push(`${indent}<!-- custom styles -->`)
+    return
+  }
   const attrs = node.attrs
     .map((a: any) => relativeCopyLink(node.attrs, a))
     .sort((a: any, b: any) => a.name.localeCompare(b.name))
@@ -150,6 +154,14 @@ function normalizeJson(text: string): string {
 function isForgeryToken(tag: string, attrs: any[]): boolean {
   const name = attrs.find((a: any) => a.name === "name")?.value
   return (tag === "input" && name === "authenticity_token") || (tag === "meta" && (name === "csrf-token" || name === "csrf-param"))
+}
+
+// The account's custom styles: the frozen Rails app has them in the page, the Rust app links a
+// stylesheet with them (README, Known differences).
+function isCustomStyles(tag: string, attrs: any[]): boolean {
+  const attr = (name: string) => attrs.find((a: any) => a.name === name)?.value
+  return attr("data-turbo-track") === "reload" &&
+    (tag === "style" || (tag === "link" && /^\/account\/custom_styles\?/.test(attr("href") ?? "")))
 }
 
 // The layout's element that posts the browser's push subscription again once per session, and its

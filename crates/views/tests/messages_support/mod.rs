@@ -79,7 +79,7 @@ impl Golden {
             // Marks where the layout ends and the page's head block starts (see `head_block`).
             importmap_tags: "<script type=\"module\">import \"application\"</script>",
             stylesheet_tags: "",
-            custom_styles: None,
+            custom_styles_path: None,
             cable_url: "/cable".to_string(),
             base_url: context["base_url"].as_str().unwrap().to_string(),
             request_url: String::new(),

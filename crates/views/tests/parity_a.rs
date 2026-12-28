@@ -11,8 +11,15 @@ use campfire_views::*;
 use support::dom::{diff, normalize_html};
 use support::facts::*;
 
+/// The reference has the account's custom styles in the page, not in a stylesheet of their own.
+fn with_linked_custom_styles(html: &str) -> String {
+    let Some((before, rest)) = html.split_once(r#"<style data-turbo-track="reload">"#) else { return html.into() };
+    let (_, after) = rest.split_once("</style>").unwrap();
+    format!(r#"{before}<link rel="stylesheet" href="/account/custom_styles?v=1" data-turbo-track="reload" />{after}"#)
+}
+
 fn assert_parity(name: &str, ext: &str, rendered: String) {
-    let expected = normalize_html(&golden(name, ext));
+    let expected = normalize_html(&with_linked_custom_styles(&golden(name, ext)));
     let actual = normalize_html(&rendered);
     if let Some(report) = diff(&expected, &actual) {
         let out = golden_dir().join("../../../../../target/views-a/out");

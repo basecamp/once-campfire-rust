@@ -36,8 +36,8 @@ pub struct ViewContext<'a> {
     pub importmap_tags: &'a str,
     /// `<link rel="stylesheet">` tags for `stylesheet_link_tag :all, "data-turbo-track": "reload"`.
     pub stylesheet_tags: &'a str,
-    /// The account's custom CSS, if any (`custom_styles_tag`).
-    pub custom_styles: Option<String>,
+    /// The stylesheet with the account's custom CSS, if there's any (`custom_styles_link_tag`).
+    pub custom_styles_path: Option<String>,
     /// `script_aware_action_cable_meta_tag` content: script_name + "/cable".
     pub cable_url: String,
     /// `request.base_url` ("http://campfire.test"), for the `*_url` helpers.

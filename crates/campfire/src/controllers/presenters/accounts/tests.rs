@@ -495,13 +495,26 @@ async fn administers_the_account() {
     assert_redirect(&admin.form("post", "/account/join_code", &[]).await, "http://campfire.test/account/edit");
     assert!(!admin.get("/account/edit").await.text().contains(&test.label("join_codes.signal")));
 
-    // Custom styles.
+    // Custom styles, in a stylesheet that pages link when there are any.
+    let link = |page: Reply| {
+        page.text().split_once(r#"href="/account/custom_styles?v="#).map(|(_, rest)| rest.split('"').next().unwrap().to_string())
+    };
+    assert_eq!(link(admin.get("/account/edit").await), None);
     let page = admin.get("/account/custom_styles/edit").await;
     assert_eq!(page.status, StatusCode::OK);
     page.assert_form("/account/custom_styles");
     let reply = admin.form("patch", "/account/custom_styles", &[("account[custom_styles]", "body { --x: 1 }")]).await;
     assert_redirect(&reply, "http://campfire.test/account/custom_styles/edit");
-    assert!(admin.get("/account/custom_styles/edit").await.text().contains("<style data-turbo-track=\"reload\">body { --x: 1 }</style>"));
+    let page = admin.get("/account/custom_styles/edit").await;
+    assert!(!page.text().contains("<style"));
+    let version = link(page).expect("a link to the styles");
+    let styles = test.browser("198.51.100.23").get(&format!("/account/custom_styles?v={version}")).await;
+    assert_eq!((styles.status, styles.text().as_str()), (StatusCode::OK, "body { --x: 1 }"));
+    assert_eq!(styles.header("content-type"), Some("text/css; charset=utf-8"));
+    assert_eq!(styles.header("cache-control"), Some("max-age=300, public, stale-while-revalidate=604800"));
+    let etag = styles.header("etag").unwrap().to_string();
+    let again = admin.request(Method::GET, "/account/custom_styles", &[("if-none-match", &etag)], None).await;
+    assert_eq!(again.status, StatusCode::NOT_MODIFIED);
 
     // The next page of people, as a turbo stream.
     let page = admin.request(Method::GET, "/account/users?page=2", &[("accept", "text/vnd.turbo-stream.html")], None).await;

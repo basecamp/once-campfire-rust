@@ -128,7 +128,7 @@ impl DetachedRenderer {
             asset_path: &asset_path,
             importmap_tags: campfire_assets::javascript_importmap_tags(),
             stylesheet_tags: &stylesheets.html,
-            custom_styles: None,
+            custom_styles_path: None,
             cable_url: "/cable".into(),
             base_url: base_url.to_string(),
             request_url: format!("{base_url}/"),

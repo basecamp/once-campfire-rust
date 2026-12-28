@@ -27,7 +27,7 @@ use crate::concerns;
 pub struct Layout {
     pub current_user: Option<CurrentUser>,
     pub account: AccountSummary,
-    pub custom_styles: Option<String>,
+    pub custom_styles_path: Option<String>,
     pub platform: Platform,
     pub last_room_visited_id: Option<i64>,
     pub vapid_public_key: Option<String>,
@@ -63,7 +63,7 @@ impl Layout {
         Ok(Self {
             current_user: user.as_ref().map(|user| current_user(&secrets, user)),
             account: account_summary(account.as_ref(), has_logo),
-            custom_styles: account.and_then(|account| account.custom_styles),
+            custom_styles_path: account.as_ref().and_then(super::accounts::fresh_custom_styles_path),
             platform: super::accounts::platform(c),
             last_room_visited_id,
             vapid_public_key: app.vapid_public_key(),
@@ -92,7 +92,7 @@ impl Layout {
             asset_path: &asset_path,
             importmap_tags: campfire_assets::javascript_importmap_tags(),
             stylesheet_tags: &stylesheets.html,
-            custom_styles: self.custom_styles.clone(),
+            custom_styles_path: self.custom_styles_path.clone(),
             cable_url: "/cable".into(),
             base_url,
             request_url,

@@ -190,6 +190,8 @@ behavior changes and compatibility limits are listed below.
 - **People:** the account settings list every administrator and a page of members at a time, with
   banned members on every page for administrators. Filtering people by name ignores case in every
   script, not just ASCII.
+- **Custom styles** are a stylesheet at `/account/custom_styles`, which pages link when there are
+  any, rather than a `<style>` element in the page.
 - **Routes and UI:** `/rooms/directs/:id` redirects to the room; infinite `Accept` q-values sort
   first or last by sign; EdgeHTML install instructions include the missing image; the new-ping
   picker requests JSON so suggestions appear.

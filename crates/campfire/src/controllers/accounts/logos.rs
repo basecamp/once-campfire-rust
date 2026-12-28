@@ -12,8 +12,8 @@ use crate::controllers::presenters::cache_key_with_version;
 use crate::controllers::users::avatars::asset_file;
 
 /// `expires_in 5.minutes, public: true, stale_while_revalidate: 1.week`
-const MAX_AGE: u64 = 5 * 60;
-const STALE_WHILE_REVALIDATE: u64 = 7 * 24 * 60 * 60;
+pub(super) const MAX_AGE: u64 = 5 * 60;
+pub(super) const STALE_WHILE_REVALIDATE: u64 = 7 * 24 * 60 * 60;
 
 /// `allow_unauthenticated_access only: :show`
 pub async fn show(c: &mut Ctx) -> Result {

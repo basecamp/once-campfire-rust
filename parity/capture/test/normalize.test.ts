@@ -102,3 +102,11 @@ test("leaves out the script that posts push subscriptions again", () => {
     `<link rel="modulepreload" href="${path}">`,
     `<div hidden data-controller="push-subscription-sync" data-push-subscription-sync-session-value="1"></div>`)))
 })
+
+test("custom styles match in the page or in a stylesheet", () => {
+  const page = (styles: string) => normalizeDocument(`<head>${styles}</head><body></body>`)
+  const inline = page(`<style data-turbo-track="reload">body { color: red }</style>`)
+  assert.equal(inline, page(`<link rel="stylesheet" href="/account/custom_styles?v=1" data-turbo-track="reload" />`))
+  assert.notEqual(inline, page(""))
+  assert.notEqual(inline, page(`<link rel="stylesheet" href="/assets/base.css" data-turbo-track="reload" />`))
+})

@@ -101,6 +101,11 @@ pub fn fresh_user_avatar(avatar_token: impl Display, updated_at_number: impl Dis
     format!("/users/{avatar_token}/avatar?v={updated_at_number}")
 }
 
+/// `direct :fresh_custom_styles` — `v` is the account's `updated_at.to_fs(:epoch)`.
+pub fn fresh_custom_styles(v: &str) -> String {
+    format!("{}?v={v}", account_custom_styles())
+}
+
 /// `direct :fresh_account_logo` — `v` is the account's `updated_at.to_fs(:number)`, when present.
 pub fn fresh_account_logo(v: Option<&str>, size: Option<&str>) -> String {
     let mut query = Vec::new();
