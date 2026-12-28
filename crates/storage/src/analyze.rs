@@ -62,10 +62,15 @@ fn image_metadata(path: &Path) -> Json {
     Json::Object(vec![("width".into(), Json::Int(width as i64)), ("height".into(), Json::Int(height as i64))])
 }
 
-/// `ffprobe -print_format json -show_streams -show_format -v error <path>`; `{}` without ffprobe.
+/// `ffprobe -print_format json -show_streams -show_format -v error <formats> <path>`; `{}` without
+/// ffprobe.
 fn probe(path: &Path) -> Result<Json> {
     let mut command = Command::new(content_types::ffprobe_path());
-    command.args(["-print_format", "json", "-show_streams", "-show_format", "-v", "error"]).arg(path).stderr(Stdio::inherit());
+    command
+        .args(["-print_format", "json", "-show_streams", "-show_format", "-v", "error"])
+        .args(content_types::FFMPEG_FORMAT_ARGUMENTS)
+        .arg(path)
+        .stderr(Stdio::inherit());
     let output = match output_within(&mut command, FFPROBE_TIMEOUT) {
         Ok(output) => output,
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Json::object()),
@@ -216,6 +221,15 @@ mod tests {
             video_metadata(&probe).unwrap().encode(),
             r#"{"width":320.0,"height":180.0,"duration":65.84,"display_aspect_ratio":[16,9],"audio":false,"video":true}"#
         );
+    }
+
+    #[test]
+    fn only_the_allowed_formats_are_read() {
+        // A format that isn't among them, although ffprobe knows it
+        let mut file = tempfile::Builder::new().suffix(".mp4").tempfile().unwrap();
+        std::io::Write::write_all(&mut file, b"YUV4MPEG2 W2 H2 F1:1 Ip A1:1 C420\nFRAME\n\0\0\0\0\0\0").unwrap();
+        assert_eq!(Analyzer::Video.metadata(file.path()).unwrap().encode(), r#"{"audio":false,"video":false}"#);
+        assert!(matches!(crate::process::video_preview(file.path()), Err(Error::Preview(_))));
     }
 
     #[test]

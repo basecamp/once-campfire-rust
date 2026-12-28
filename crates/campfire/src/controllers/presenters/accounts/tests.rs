@@ -275,6 +275,17 @@ async fn a_rails_issued_session_cookie_continues_on_rust() {
 }
 
 #[tokio::test]
+async fn a_direct_upload_cant_claim_to_be_analyzed() {
+    let Some(test) = boot_seed("default").await else { return };
+    let mut browser = test.browser("198.51.100.10");
+    browser.sign_in("david@37signals.com").await;
+    let create = r#"{"blob":{"filename":"a.gif","byte_size":5,"checksum":"1B2M2Y8AsgTpgAmY7PhCfg==","content_type":"image/gif","metadata":{"analyzed":true,"identified":true,"composed":true,"width":1}}}"#;
+    let reply = browser.request(Method::POST, "/rails/active_storage/direct_uploads", &[], Some(("application/json", create.into()))).await;
+    assert_eq!(reply.status, StatusCode::OK, "{}", reply.text());
+    assert!(reply.text().contains(r#""metadata":{"width":1}"#), "{}", reply.text());
+}
+
+#[tokio::test]
 async fn direct_uploads_are_refused_past_the_body_limit() {
     let Some(test) = boot_seed("default").await else { return };
     let mut browser = test.browser("198.51.100.10");

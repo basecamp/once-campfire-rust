@@ -14,6 +14,9 @@ use crate::json::Json;
 use crate::key::{checksum, checksum_file, generate_key};
 use crate::{Result, content_types, marcel};
 
+/// `PixelLimit::MAX_PIXELS`: the largest phone photos have 200 million.
+const MAX_PIXELS: f64 = 250_000_000.0;
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct Blob {
     pub id: i64,
@@ -200,6 +203,24 @@ impl Blob {
         }
     }
 
+    /// `PixelLimit.exceeded_by?(blob)`. Decoding a picture, or a video's frame, costs in proportion
+    /// to its pixels, however small the file. Only a size the analyzer read counts: one it couldn't
+    /// read, a decoder wouldn't either.
+    pub fn exceeds_pixel_limit(&self) -> bool {
+        (self.is_image() || self.is_video())
+            && !(self.is_analyzed()
+                && self.dimension("width").zip(self.dimension("height")).is_some_and(|(width, height)| width * height <= MAX_PIXELS))
+    }
+
+    /// `tempfile_extension`: the filename's extension, unless it names another type than the
+    /// blob's, since libvips and ffmpeg can go by it.
+    pub fn tempfile_extension(&self) -> &str {
+        let extension = self.filename.extension_with_delimiter();
+        let media_type = self.content_type().split(';').next().unwrap_or("").trim().to_lowercase();
+        let named = marcel::for_extension(extension);
+        if extension.is_empty() || named == content_types::BINARY_CONTENT_TYPE || named != media_type { "" } else { extension }
+    }
+
     /// `update!(metadata:)`.
     pub fn update_metadata(&mut self, conn: &Connection, metadata: Json) -> Result<()> {
         conn.execute("UPDATE active_storage_blobs SET metadata = ?1 WHERE id = ?2", params![metadata.encode(), self.id])?;
@@ -284,4 +305,44 @@ pub fn format_timestamp(t: jiff::Timestamp) -> String {
     let micros = t.subsec_microsecond();
     let base = t.strftime("%Y-%m-%d %H:%M:%S").to_string();
     if micros == 0 { base } else { format!("{base}.{micros:06}") }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn blob(filename: &str, content_type: &str, metadata: &str) -> Blob {
+        Blob {
+            id: 1,
+            key: "key".into(),
+            filename: Filename::new(filename),
+            content_type: Some(content_type.into()),
+            metadata: Json::parse(metadata).unwrap(),
+            service_name: "local".into(),
+            byte_size: 1,
+            checksum: None,
+            created_at: String::new(),
+        }
+    }
+
+    #[test]
+    fn only_a_size_the_analyzer_read_is_within_the_pixel_limit() {
+        let exceeds = |content_type, metadata| blob("a", content_type, metadata).exceeds_pixel_limit();
+        assert!(!exceeds("image/png", r#"{"analyzed":true,"width":25000,"height":10000}"#));
+        assert!(exceeds("image/png", r#"{"analyzed":true,"width":25001,"height":10000}"#));
+        assert!(exceeds("video/mp4", r#"{"analyzed":true,"width":25001.0,"height":10000.0}"#));
+        assert!(exceeds("image/png", r#"{"width":1,"height":1}"#), "not analyzed");
+        assert!(exceeds("image/png", r#"{"analyzed":true}"#), "unreadable");
+        assert!(!exceeds("audio/mpeg", r#"{"analyzed":true}"#));
+    }
+
+    #[test]
+    fn a_tempfile_has_the_extension_only_when_it_names_the_blobs_type() {
+        let extension = |filename, content_type| blob(filename, content_type, "{}").tempfile_extension().to_string();
+        assert_eq!(extension("moon.jpg", "image/jpeg"), ".jpg");
+        assert_eq!(extension("clip.MOV", "video/quicktime; charset=binary"), ".MOV");
+        assert_eq!(extension("clip.m3u8", "video/mp4"), "");
+        assert_eq!(extension("moon", "image/jpeg"), "");
+        assert_eq!(extension("moon.unheard", "application/octet-stream"), "");
+    }
 }

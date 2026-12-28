@@ -193,10 +193,27 @@ fn table_for(record_type: &str) -> Option<&'static str> {
 }
 
 /// `record.<name>.variant(name).processed if record.<name>.variable?`: the processed variant's
-/// blob, or `None` when there's no attachment or it can't be transformed.
+/// blob, or `None` when there's no attachment or it can't be transformed. A variant that wasn't made
+/// before is made here, so it's held to the pixel limit a message's preview has.
 pub async fn processed_variant(app: &App, record: Record, name: &str, transformations: Variation) -> Result<Option<Blob>> {
     let name = name.to_string();
     let blob = app.read(move |conn| attached_blob(conn, record.record_type, record.id, &name)).await?;
     let Some(blob) = blob.filter(Blob::is_variable) else { return Ok(None) };
+
+    let (storage, source, variation) = (app.storage.clone(), blob.clone(), transformations.clone());
+    let made = app.read(move |conn| storage.existing_representation(conn, &source, &variation).map_err(storage_error)).await?;
+    if made.is_some() {
+        return Ok(made);
+    }
+
+    let blob = if blob.is_analyzed() {
+        blob
+    } else {
+        let metadata = analyzed_metadata(app, &blob).await?;
+        Blob { metadata, ..blob }
+    };
+    if blob.exceeds_pixel_limit() {
+        return Ok(None);
+    }
     crate::active_storage::processed_representation(app, blob, transformations).await.map(Some)
 }

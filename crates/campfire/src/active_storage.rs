@@ -90,9 +90,9 @@ async fn set_blob(c: &mut Ctx) -> Result<Blob> {
     c.app().read(move |conn| Blob::find(conn, blob_id).map_err(storage_error)).await?.ok_or(Error::NotFound)
 }
 
-/// `set_representation`: `@blob.representation(params[:variation_key]).processed`. A bad
-/// variation key is `head :not_found`. Returns the blob that represents it (the variant's or
-/// preview's image).
+/// `ActiveStorageProcessedRepresentations#set_representation`: the app makes the previews it links
+/// to, so a representation is served only once it was made, and is `head :not_found` otherwise, as
+/// for a bad variation key. Returns the blob that represents it (the variant's or preview's image).
 async fn set_representation(c: &mut Ctx, blob: Blob) -> Result<Blob> {
     let storage = c.app().storage.clone();
     let key = c.param_str("variation_key").unwrap_or("").to_string();
@@ -101,7 +101,10 @@ async fn set_representation(c: &mut Ctx, blob: Blob) -> Result<Blob> {
         Err(campfire_storage::Error::InvalidSignature) => return halt(head(StatusCode::NOT_FOUND)),
         Err(error) => return Err(Error::internal(error)),
     };
-    processed_representation(c.app(), blob, variation).await
+    match c.app().read(move |conn| storage.existing_representation(conn, &blob, &variation).map_err(storage_error)).await? {
+        Some(image) => Ok(image),
+        None => halt(head(StatusCode::NOT_FOUND)),
+    }
 }
 
 /// `blob.representation(variation).processed`, reusing an existing variant or preview.
@@ -481,7 +484,7 @@ pub async fn direct_uploads_create(c: &mut Ctx) -> Result {
     }
     let content_type = text("content_type");
     let metadata = match blob_params.get("metadata").and_then(|m| m.as_hash()) {
-        Some(metadata) => Json::parse(&metadata.to_json().to_string()).map_err(Error::internal)?,
+        Some(metadata) => without_protected_metadata(Json::parse(&metadata.to_json().to_string()).map_err(Error::internal)?),
         None => Json::object(),
     };
 
@@ -510,6 +513,16 @@ pub async fn direct_uploads_create(c: &mut Ctx) -> Result {
     let signed_id = paths::signed_blob_id(&storage.verifier, blob.id, None);
     let json = direct_upload_json(&blob, &signed_id, &url, content_type.as_deref());
     Ok(c.render_as(StatusCode::OK, campfire_kit::response::JSON_UTF8, json))
+}
+
+/// `filter_metadata`: `metadata.without(*PROTECTED_METADATA)`.
+fn without_protected_metadata(metadata: Json) -> Json {
+    match metadata {
+        Json::Object(entries) => {
+            Json::Object(entries.into_iter().filter(|(key, _)| !["analyzed", "identified", "composed"].contains(&key.as_str())).collect())
+        }
+        other => other,
+    }
 }
 
 /// `blob.as_json(root: false, methods: :signed_id).merge(direct_upload: { url:, headers: })`

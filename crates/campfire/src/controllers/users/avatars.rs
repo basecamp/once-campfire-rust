@@ -121,7 +121,22 @@ pub fn asset_file(logical_path: &str) -> Result<std::path::PathBuf> {
 
 #[cfg(test)]
 mod tests {
+    use axum::http::{Method, StatusCode};
+
     use super::*;
+    use crate::controllers::presenters::test_support::*;
+
+    #[tokio::test]
+    async fn an_avatar_with_too_many_pixels_shows_as_initials() {
+        let Some(app) = TestApp::boot().await else { return };
+        let mut david = app.david();
+        for (gif, content_type) in [(gif(10, 10), "image/webp"), (gif(15_900, 15_900), "image/svg+xml; charset=utf-8")] {
+            let request = Req::new(Method::PATCH, "/users/me/profile").multipart(&[], ("user[avatar]", "me.gif", "image/gif", &gif));
+            assert_eq!(david.write(request).await.status, StatusCode::FOUND);
+            let avatar = david.get(&format!("/users/{}/avatar", presenters::avatar_token(&app.booted.app.secrets, DAVID))).await;
+            assert_eq!((avatar.status, avatar.header("content-type")), (StatusCode::OK, Some(content_type)));
+        }
+    }
 
     #[test]
     fn concurrent_first_requests_all_get_the_whole_file() {

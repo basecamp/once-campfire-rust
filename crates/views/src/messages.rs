@@ -136,11 +136,11 @@ pub struct AttachmentView {
 #[derive(Clone, Debug, Deserialize, PartialEq)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum AttachmentPreview {
-    /// `attachment.video?`: `url_for(attachment.preview(format: :webp, resize_to_limit: ...))`.
-    Video { poster_url: String },
-    /// Otherwise previewable or variable: `polymorphic_url(attachment.representation(:thumb), only_path: true)`.
+    /// `attachment.video?`: `url_for(attachment.preview(:poster))`, if the poster was made.
+    Video { poster_url: Option<String> },
+    /// Otherwise, when its thumbnail was made: `polymorphic_url(attachment.representation(:thumb), only_path: true)`.
     Image { thumb_url: String },
-    /// Neither previewable nor variable: a download link.
+    /// Anything else: a download link.
     File,
 }
 

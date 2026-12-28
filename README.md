@@ -150,7 +150,11 @@ behavior changes and compatibility limits are listed below.
   deleted if saving fails. The redundant MD5 reread is skipped; analysis, variants, posters and
   client direct-upload checksums still validate files. At most four media jobs run off the database
   writer. Variants/posters are saved already analyzed; concurrent transforms keep the first saved
-  result and delete duplicates. ffmpeg posters time out at 60 seconds, ffprobe at 30.
+  result and delete duplicates. ffmpeg posters time out at 10 seconds, ffprobe at 30.
+- **Previews** are made when a message is posted, for pictures and videos of up to 250 million
+  pixels in the formats ffmpeg is told to read. A file that can't have one is posted without it, a
+  larger avatar or logo shows as initials or the default logo, and only previews already made are
+  served.
 - **Request limits:** non-file-upload bodies and direct uploads are capped at 16 MiB (413).
   Nonnumeric direct-upload sizes and oversized QR codes return 422. Page numbers cap at a billion.
 - **Cable limits:** 64 subscriptions per connection, 4 KiB identifiers and 1 MiB messages.

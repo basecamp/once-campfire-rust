@@ -262,3 +262,12 @@ impl Browser<'_> {
         self.send(req.header("sec-fetch-site", "same-origin")).await
     }
 }
+
+/// A GIF of `width` by `height` whose picture stops after its first pixel: a few bytes, whatever
+/// its size.
+pub fn gif(width: u16, height: u16) -> Vec<u8> {
+    let size = [width.to_le_bytes(), height.to_le_bytes()].concat();
+    let palette = [0, 0, 0, 255, 255, 255];
+    let picture = [2, 2, 0x44, 1, 0, 0x3b];
+    [&b"GIF89a"[..], &size, &[0x80, 0, 0], &palette, &[0x2c, 0, 0, 0, 0], &size, &[0], &picture].concat()
+}

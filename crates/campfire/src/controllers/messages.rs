@@ -11,7 +11,7 @@ use campfire_db::{Message, NewMessage, Role, Room, Status, User};
 use campfire_kit::format;
 use campfire_kit::{Ctx, Error, Freshness, Param, Result, StatusCode, halt, permit_keys};
 use campfire_richtext::Content;
-use campfire_storage::{Blob, Staged, Variation};
+use campfire_storage::{Blob, Staged};
 use campfire_views::messages as views;
 use ruby_compat::integer_cast;
 use sha2::{Digest, Sha256};
@@ -21,7 +21,7 @@ use crate::app::{App, AppCtx};
 use crate::concerns::{self, Before, before_actions, require_current_user};
 use crate::controllers::presenters::attachments::Assignment;
 use crate::controllers::presenters::page::{self, Rendered};
-use crate::controllers::presenters::{DbResolver, Presenter, room_kind};
+use crate::controllers::presenters::{self, DbResolver, Presenter, room_kind};
 
 // --- Actions ------------------------------------------------------------------------------------
 
@@ -248,7 +248,7 @@ pub(crate) async fn create_message(c: &Ctx, room: &Room, attributes: MessagePara
     // then it's read back.
     let Some(blob) = blob else { return Ok(message) };
     let id = message.id;
-    process_attachment(c.app(), blob).await?;
+    process_attachment(c.app(), blob).await;
     c.app().read(move |conn| Message::find(conn, id)).await
 }
 
@@ -279,16 +279,33 @@ fn invalid_attachment() -> Error {
 }
 
 /// `Message#process_attachment`: analyze the blob now (its `after_update` touches the message),
-/// then generate the video preview or the `:thumb` representation.
-pub(crate) async fn process_attachment(app: &App, blob: Blob) -> Result<()> {
+/// then generate the video's `:poster` or the `:thumb` representation. A file that ffmpeg or
+/// libvips can't read is still the message, which is posted without a preview. In a task of its
+/// own, as previews are made only here: a browser that leaves meanwhile ends its request.
+pub(crate) async fn process_attachment(app: &App, blob: Blob) {
+    let app = app.clone();
+    let processed = tokio::spawn(async move {
+        let filename = blob.filename.clone();
+        if let Err(error) = analyze_and_preview(&app, blob).await {
+            tracing::warn!(?error, "posted {filename} without a preview");
+        }
+    });
+    if let Err(error) = processed.await {
+        tracing::error!(%error, "making a preview panicked");
+    }
+}
+
+async fn analyze_and_preview(app: &App, blob: Blob) -> Result<()> {
     let blob = analyze_attachment(app, blob).await?;
+    if blob.exceeds_pixel_limit() {
+        return Ok(());
+    }
     if blob.is_video() {
-        // attachment.preview(format: :webp).processed
-        active_storage::processed_preview(app, blob, Variation::format_only("webp")).await?;
+        // attachment.preview(:poster).processed
+        active_storage::processed_preview(app, blob, presenters::poster()).await?;
     } else if blob.is_representable() {
         // attachment.representation(:thumb).processed
-        let thumb = Variation::resize_to_limit(1200, 800, None);
-        active_storage::processed_representation(app, blob, thumb).await?;
+        active_storage::processed_representation(app, blob, presenters::thumb()).await?;
     }
     Ok(())
 }

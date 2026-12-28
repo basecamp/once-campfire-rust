@@ -226,6 +226,53 @@ async fn uploads_attach_and_process_the_file() {
     assert_eq!(variants, 1, "the :thumb variant is processed");
 }
 
+/// A picture that can't be read, or has more pixels than previews are made for, is still posted.
+#[tokio::test]
+async fn an_upload_without_a_preview_is_posted_as_a_file() {
+    let Some(app) = TestApp::boot().await else { return };
+    let mut david = app.david();
+    let truncated = [&b"\xFF\xD8\xFF\xE0"[..], b" not really a JPEG"].concat();
+    let too_many_pixels = gif(15_900, 15_900);
+    for (filename, content_type, bytes) in [("truncated.jpg", "image/jpeg", &truncated), ("huge.gif", "image/gif", &too_many_pixels)] {
+        let reply = david
+            .write(
+                Req::new(Method::POST, &format!("/rooms/{ALL_TALK}/messages"))
+                    .header("accept", "*/*")
+                    .multipart(&[("message[client_message_id]", filename)], ("message[attachment]", filename, content_type, bytes)),
+            )
+            .await;
+        assert_eq!(reply.status, StatusCode::OK, "{filename}: {}", reply.text());
+        assert!(!reply.text().contains("/rails/active_storage/representations/"), "{filename}: {}", reply.text());
+        assert!(reply.text().contains(&format!("<span>{filename}</span>")), "{filename}: {}", reply.text());
+        let message = messages_in(&app, ALL_TALK).await.pop().unwrap();
+        assert_eq!(message.client_message_id, filename);
+    }
+}
+
+#[tokio::test]
+async fn only_representations_already_made_are_served() {
+    let Some(app) = TestApp::boot().await else { return };
+    let mut david = app.david();
+    let upload = Req::new(Method::POST, &format!("/rooms/{ALL_TALK}/messages"))
+        .header("accept", "*/*")
+        .multipart(&[("message[client_message_id]", "upload-1")], ("message[attachment]", "red.png", "image/png", PNG));
+    assert_eq!(david.write(upload).await.status, StatusCode::OK);
+    let message = messages_in(&app, ALL_TALK).await.pop().unwrap();
+    let blob = app
+        .db()
+        .read(move |conn| Ok(campfire_storage::Blob::attached(conn, "Message", message.id, "attachment").unwrap().unwrap()))
+        .await
+        .unwrap();
+
+    let verifier = &app.booted.app.storage.verifier;
+    let path = |variation: campfire_storage::Variation| campfire_storage::paths::representation_redirect_path(verifier, &blob, &variation);
+    let thumb = path(app.booted.app.storage.variation_for(&blob, &crate::controllers::presenters::thumb()).unwrap());
+    assert_eq!(david.get(&thumb).await.status, StatusCode::FOUND);
+    let other = path(campfire_storage::Variation::resize_to_limit(2, 2, Some("png")));
+    assert_eq!(david.get(&other).await.status, StatusCode::NOT_FOUND);
+    assert_eq!(david.get(&other).await.status, StatusCode::NOT_FOUND, "nor made by asking");
+}
+
 /// Rails raises reading this body's plain text (`ArgumentError: invalid base64`), after the
 /// create commits; here it's saved with no plain text, or its attachment's filename (see "Known
 /// differences" in the README).

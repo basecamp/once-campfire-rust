@@ -103,10 +103,7 @@ impl Storage {
 
     /// `blob.open`: a tempfile named `ActiveStorage-<id>-…<.ext>`, checksum-verified.
     pub fn open(&self, blob: &Blob) -> Result<NamedTempFile> {
-        let file = tempfile::Builder::new()
-            .prefix(&format!("ActiveStorage-{}-", blob.id))
-            .suffix(blob.filename.extension_with_delimiter())
-            .tempfile()?;
+        let file = tempfile::Builder::new().prefix(&format!("ActiveStorage-{}-", blob.id)).suffix(blob.tempfile_extension()).tempfile()?;
         std::fs::copy(self.service.path_for(&blob.key), file.path())
             .map_err(|e| if e.kind() == std::io::ErrorKind::NotFound { Error::FileNotFound } else { e.into() })?;
         if let Some(checksum) = &blob.checksum
@@ -200,6 +197,24 @@ impl Storage {
     /// `blob.preview_image`, if it has been generated.
     pub fn existing_preview_image(&self, conn: &Connection, blob: &Blob) -> Result<Option<Blob>> {
         Blob::attached(conn, "ActiveStorage::Blob", blob.id, "preview_image")
+    }
+
+    /// `blob.representation(transformations)`'s image, if it was made: a preview is a frame and a
+    /// variant of it, and the frame can be drawn without the variant.
+    pub fn existing_representation(&self, conn: &Connection, blob: &Blob, transformations: &Variation) -> Result<Option<Blob>> {
+        let source = if blob.is_video() {
+            match self.existing_preview_image(conn, blob)? {
+                Some(frame) if transformations.is_empty() => return Ok(Some(frame)),
+                Some(frame) => frame,
+                None => return Ok(None),
+            }
+        } else {
+            blob.clone()
+        };
+        if !source.is_variable() {
+            return Ok(None);
+        }
+        self.existing_variant(conn, &source, &self.variation_for(&source, transformations)?)
     }
 
     /// The record half of `Preview#process`: attaches the frame as the blob's `preview_image`.

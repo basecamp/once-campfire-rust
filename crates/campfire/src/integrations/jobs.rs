@@ -128,7 +128,7 @@ async fn create_attachment_reply(app: &App, room: &Room, bot: &User, attachment:
             Message::create(tx, NewMessage { room_id, creator_id, client_message_id: None, body: None, attachment_blob_id: Some(blob_id) })
         })
         .await?;
-    process_attachment(app, blob).await.map_err(|e| anyhow!("{e:?}"))?;
+    process_attachment(app, blob).await;
     let id = message.id;
     Ok(app.db.read(move |conn| Message::find(conn, id)).await?)
 }
