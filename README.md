@@ -171,10 +171,10 @@ behavior changes and compatibility limits are listed below.
   client direct-upload checksums still validate files. At most four media jobs run off the database
   writer. Variants/posters are saved already analyzed; concurrent transforms keep the first saved
   result and delete duplicates. ffmpeg posters time out at 10 seconds, ffprobe at 30.
-- **Previews** are made when a message is posted, for pictures and videos of up to 250 million
-  pixels in the formats ffmpeg is told to read. A file that can't have one is posted without it, a
-  larger avatar or logo shows as initials or the default logo, and only previews already made are
-  served.
+- **Previews** are made when a message is posted, or a bot replaces its file, for pictures and
+  videos of up to 250 million pixels in the formats ffmpeg is told to read. A file that can't have
+  one is posted without it, a larger avatar or logo shows as initials or the default logo, and only
+  previews already made are served.
 - **Uploads:** a file is written beside its place and moved there once it's whole and checked.
 - **File links:** a file's disk URL lasts a day, not five minutes, so a paused video can go on.
 - **Request limits:** non-file-upload bodies and direct uploads are capped at 16 MiB (413).

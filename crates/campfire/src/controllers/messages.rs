@@ -334,8 +334,8 @@ fn touch_attachment_records(tx: &mut campfire_db::Tx<'_>, blob_id: i64) -> campf
 }
 
 /// `@message.update!(message_params)`. A new attachment replaces the old one (whose blob is purged
-/// later) without `process_attachment`: the blob is only analyzed, by `ActiveStorage::AnalyzeJob`
-/// after commit (verified against the reference with a bot's `PUT` and `attachment`).
+/// later), and gets its preview here as a posted one does, since previews are made nowhere else. (The
+/// reference only analyzes it, which leaves a link.)
 pub(crate) async fn update_message(c: &Ctx, message: Message, attributes: MessageParams) -> Result<Message> {
     let attachment = match attributes.attachment {
         Some(Assignment::Invalid) => return Err(invalid_attachment()),
@@ -362,11 +362,8 @@ pub(crate) async fn update_message(c: &Ctx, message: Message, attributes: Messag
             Ok((message.id, blob))
         })
         .await?;
-    if let Some(blob) = blob.filter(|blob| !blob.is_analyzed()) {
-        let job_app = c.app().clone();
-        c.app().jobs.perform_later("ActiveStorage::AnalyzeJob", async move {
-            analyze_attachment(&job_app, blob).await.map(drop).map_err(|e| anyhow::anyhow!("{e:?}"))
-        });
+    if let Some(blob) = blob {
+        process_attachment(c.app(), blob).await;
     }
     c.app().read(move |conn| Message::find(conn, id)).await
 }

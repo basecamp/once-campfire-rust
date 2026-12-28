@@ -580,6 +580,9 @@ async fn the_bot_api() {
     let second = attached(&app, message.id).await.expect("replaced");
     assert_eq!(second.filename, "again.png");
     assert_ne!(first.id, second.id);
+    let page = app.david().get(&format!("/rooms/{ALL_TALK}/messages")).await;
+    let previewed = page.text().split('"').any(|url| url.contains("/representations/redirect/") && url.ends_with("/again.png"));
+    assert!(previewed, "{}", page.text());
     let removed = bot.send(Req::new(Method::PUT, &format!("{base}/{}", message.id)).form(&[("attachment", "")])).await;
     assert_eq!(removed.status, StatusCode::OK, "{}", removed.text());
     assert!(attached(&app, message.id).await.is_none());
