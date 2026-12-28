@@ -260,8 +260,10 @@ impl Room {
     /// keep every other write waiting. An open room is closed first, so no one who joins the
     /// account before the job runs is let in.
     pub fn destroy_later(&self, tx: &mut Tx<'_>) -> Result<()> {
-        if self.open() {
-            self.clone().update(tx, None, Some(RoomType::Closed))?;
+        // As it is now: someone may have opened it since the request found it.
+        let mut room = Self::find(tx.conn(), self.id)?;
+        if room.open() {
+            room.update(tx, None, Some(RoomType::Closed))?;
         }
         for user_id in self.user_ids(tx.conn())? {
             tx.emit_after_commit(Event::DisconnectUser { user_id, reconnect: true });
