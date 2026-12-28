@@ -90,7 +90,14 @@ pub fn ffmpeg_exists() -> bool {
 /// `draw_relevant_frame_from`: `ffmpeg <formats> -i <input> <video_preview_arguments> -`, capturing
 /// stdout.
 pub fn video_preview(input: &Path) -> Result<Vec<u8>> {
+    video_preview_within(input, crate::blob::MAX_PIXELS)
+}
+
+/// ffmpeg holds to the limit itself too: the size in the blob's metadata is the one a video is shown
+/// at, and its frames can be larger.
+fn video_preview_within(input: &Path, max_pixels: u32) -> Result<Vec<u8>> {
     let mut command = Command::new(ffmpeg_path());
+    command.args(["-max_pixels", &max_pixels.to_string()]);
     command.args(FFMPEG_FORMAT_ARGUMENTS).arg("-i").arg(input).args(VIDEO_PREVIEW_ARGUMENTS).arg("-").stderr(Stdio::piped());
     let output = output_within(&mut command, FFMPEG_TIMEOUT).map_err(|error| match error.kind() {
         std::io::ErrorKind::TimedOut => Error::Preview(format!("{} {error}", ffmpeg_path())),
@@ -187,6 +194,13 @@ mod tests {
         let Err(Error::Vips(message)) = thumbnail(corrupt.path(), 4, "webp") else { panic!("a corrupt JPEG made a variant") };
         assert!(message.contains("JPEG datastream contains no image"), "{message}");
         assert!(!message.contains("no property named"), "{message}");
+    }
+
+    #[test]
+    fn a_video_with_frames_over_the_pixel_limit_has_no_preview() {
+        let video = fixture("alpha-centuri.mov");
+        assert!(!video_preview(&video).unwrap().is_empty());
+        assert!(matches!(video_preview_within(&video, 1_000), Err(Error::Preview(_))));
     }
 
     #[test]

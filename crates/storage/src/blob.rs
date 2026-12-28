@@ -15,7 +15,7 @@ use crate::key::{checksum, checksum_file, generate_key};
 use crate::{Result, content_types, marcel};
 
 /// `PixelLimit::MAX_PIXELS`: the largest phone photos have 200 million.
-const MAX_PIXELS: f64 = 250_000_000.0;
+pub(crate) const MAX_PIXELS: u32 = 250_000_000;
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Blob {
@@ -209,7 +209,10 @@ impl Blob {
     pub fn exceeds_pixel_limit(&self) -> bool {
         (self.is_image() || self.is_video())
             && !(self.is_analyzed()
-                && self.dimension("width").zip(self.dimension("height")).is_some_and(|(width, height)| width * height <= MAX_PIXELS))
+                && self
+                    .dimension("width")
+                    .zip(self.dimension("height"))
+                    .is_some_and(|(width, height)| width * height <= f64::from(MAX_PIXELS)))
     }
 
     /// `tempfile_extension`: the filename's extension, unless it names another type than the
