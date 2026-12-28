@@ -1,5 +1,6 @@
 //! `Messages::ByBotsController` (reference/app/controllers/messages/by_bots_controller.rb): the
-//! bot API under `/rooms/:room_id/:bot_key/messages` (JSON by route default). Bodies are the raw
+//! bot API under `/rooms/:room_id/:bot_key/messages`, or `/rooms/:room_id/bot/messages`
+//! with the key in an `Authorization` header (JSON by route default). Bodies are the raw
 //! request body (`RawRequestBody`), or a top-level multipart `attachment`.
 
 use campfire_db::{Message, Room};
@@ -139,8 +140,11 @@ async fn set_pagination_headers(c: &mut Ctx, room: &Room, messages: &[Message]) 
         .await?;
     c.set_header("x-total-count", &count.to_string());
     if let Some((key, id)) = next_page {
-        let bot_key = c.param_str("bot_key").unwrap_or_default().to_string();
-        let url = c.url_for(&format!("{}?{key}={id}", campfire_routes::room_bot_messages(room_id, bot_key)));
+        let path = match c.path_params.get("bot_key").and_then(Param::as_str) {
+            Some(bot_key) => campfire_routes::room_bot_messages(room_id, bot_key),
+            None => campfire_routes::room_bot_api_messages(room_id),
+        };
+        let url = c.url_for(&format!("{path}?{key}={id}"));
         c.set_header("link", &format!("<{url}>; rel=\"next\""));
     }
     Ok(())

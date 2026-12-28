@@ -194,12 +194,12 @@ fn webhook_payload() {
     let t = TestDb::new();
     let message = t.read(|c| Message::find(c, id("first")));
     let webhook = t.read(|c| Ok(Webhook::find_by_user(c, id("bender"))?.unwrap()));
-    let payload = t.read(|c| webhook.payload(c, &BasicRichText, &message, "/rooms/1/bot/key/messages", "/rooms/1/@2"));
+    let payload = t.read(|c| webhook.payload(c, &BasicRichText, &message, "/rooms/1/key/messages", "/rooms/1/bot/messages", "/rooms/1/@2"));
     let (jason, designers) = (id("jason"), id("designers"));
     assert_eq!(
         payload,
         format!(
-            r#"{{"user":{{"id":{jason},"name":"Jason"}},"room":{{"id":{designers},"name":"Designers","path":"/rooms/1/bot/key/messages"}},"message":{{"id":{},"body":{{"html":"First post!","plain":"First post!"}},"path":"/rooms/1/@2"}}}}"#,
+            r#"{{"user":{{"id":{jason},"name":"Jason"}},"room":{{"id":{designers},"name":"Designers","path":"/rooms/1/key/messages","api_path":"/rooms/1/bot/messages"}},"message":{{"id":{},"body":{{"html":"First post!","plain":"First post!"}},"path":"/rooms/1/@2"}}}}"#,
             message.id
         )
     );
@@ -220,11 +220,11 @@ fn webhook_payload_escapes_html_entities() {
     });
     let message = t.read(|c| Message::find(c, first));
     let webhook = t.read(|c| Ok(Webhook::find_by_user(c, id("bender"))?.unwrap()));
-    let payload = t.read(|c| webhook.payload(c, &BasicRichText, &message, "/rooms/1/bot/key/messages", "/rooms/1/@2"));
+    let payload = t.read(|c| webhook.payload(c, &BasicRichText, &message, "/rooms/1/key/messages", "/rooms/1/bot/messages", "/rooms/1/@2"));
     assert_eq!(
         payload,
         format!(
-            r#"{{"user":{{"id":{},"name":"Jason"}},"room":{{"id":{designers},"name":null,"path":"/rooms/1/bot/key/messages"}},"message":{{"id":{first},"body":{{"html":"\u003cp\u003eTom \u0026 Jerry\u003c/p\u003e","plain":"Tom \u0026 Jerry"}},"path":"/rooms/1/@2"}}}}"#,
+            r#"{{"user":{{"id":{},"name":"Jason"}},"room":{{"id":{designers},"name":null,"path":"/rooms/1/key/messages","api_path":"/rooms/1/bot/messages"}},"message":{{"id":{first},"body":{{"html":"\u003cp\u003eTom \u0026 Jerry\u003c/p\u003e","plain":"Tom \u0026 Jerry"}},"path":"/rooms/1/@2"}}}}"#,
             id("jason")
         )
     );

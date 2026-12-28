@@ -171,7 +171,10 @@ behavior changes and compatibility limits are listed below.
 - **Webhooks:** 60 seconds overall, 7 per connect/read. Replies over 100 MB after decompression
   fail delivery without posting a response. A bot that can't be reached replies "Failed to
   respond"; a blank answer or a status other than 200 posts nothing.
-- **Bot API:** a blank edit gets 422, like a blank post, and a body that isn't UTF-8 gets 400.
+- **Bot API:** bots can send their key in an `Authorization: Bearer` header to
+  `/rooms/:room_id/bot/messages`, which keeps it out of request logs, instead of in the path.
+  Webhooks get that path as `room.api_path`, and the bots page shows both ways.
+  A blank edit gets 422, like a blank post, and a body that isn't UTF-8 gets 400.
 - **Front server:** `TARGET_PORT` binds loopback and enforces front-server timeouts and
   `MAX_REQUEST_BODY`. Cache keys count toward `CACHE_SIZE`, preserve raw paths/queries, skip URIs
   over 2 KB and forward range requests. Idle HTTP/1 connections close at the shorter of

@@ -18,33 +18,20 @@
         <strong class="overflow-ellipsis">{{ room.name }}</strong>
       </legend>
 
-{% let curl_text_line = h::curl_text_line(ctx.url(h::routes::room_bot_messages(room.id, bot.bot_key.as_str()).as_str())) %}      <div class="flex align-center gap">
-        {{ h::image_tag(ctx, "messages-outlined.svg", h::attrs().aria_hidden().size(24).class("colorize--black")) }}
+{% for (place, commands) in h::curl_commands(ctx, room.id, bot.bot_key.as_str()) %}      <span class="txt-small">{{ place }}</span>
+{% for curl in commands %}      <div class="flex align-center gap">
+        {{ h::image_tag(ctx, curl.icon, h::attrs().aria_hidden().size(24).class("colorize--black")) }}
 
         <div class="flex-item-grow">
-          <input type="text" class="input full-width fill-white" value="{{ curl_text_line }}" aria-label="curl command for posting messages" readonly>
+          <input type="text" class="input full-width fill-white" value="{{ curl.command }}" aria-label="{{ curl.label }}" readonly>
         </div>
 
         <div class="txt-small">
-          {% filter button_to_copy_to_clipboard(curl_text_line) %}
+          {% filter button_to_copy_to_clipboard(curl.command) %}
             {{ h::image_tag(ctx, "copy-paste.svg", h::attrs().aria_hidden().size(20)) }}
-            <span class="for-screen-reader">Copy message command</span>
+            <span class="for-screen-reader">Copy {{ curl.label }}</span>
 {% endfilter %}        </div>
       </div>
-
-{% let curl_upload_line = h::curl_upload_line(ctx.url(h::routes::room_bot_messages(room.id, bot.bot_key.as_str()).as_str())) %}      <div class="flex align-center gap">
-        {{ h::image_tag(ctx, "attachment.svg", h::attrs().aria_hidden().size(24).class("colorize--black")) }}
-
-        <div class="flex-item-grow">
-          <input type="text" class="input full-width fill-white" value="{{ curl_upload_line }}" aria-label="curl command for posting attachments" readonly>
-        </div>
-
-        <div class="txt-small">
-          {% filter button_to_copy_to_clipboard(curl_upload_line) %}
-            {{ h::image_tag(ctx, "copy-paste.svg", h::attrs().aria_hidden().size(20)) }}
-            <span class="for-screen-reader">Copy attachment command</span>
-{% endfilter %}        </div>
-      </div>
-    </fieldset>
+{% endfor %}{% endfor %}    </fieldset>
 {% endfor %}</li>
 

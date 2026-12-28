@@ -67,13 +67,15 @@ impl Webhook {
     }
 
     /// The JSON body `deliver` posts. `room_bot_messages_path` and `message_path` come from
-    /// the route helpers (`room_bot_messages_path(room, bot_key)`, `room_at_message_path(room, message)`).
+    /// the route helpers (`room_bot_messages_path(room, bot_key)`, `room_bot_api_messages_path(room)`,
+    /// `room_at_message_path(room, message)`).
     pub fn payload(
         &self,
         conn: &Connection,
         rich_text: &dyn RichText,
         message: &Message,
         room_bot_messages_path: &str,
+        room_bot_api_messages_path: &str,
         message_path: &str,
     ) -> Result<String> {
         let creator = message.creator(conn)?;
@@ -85,7 +87,7 @@ impl Webhook {
         // Hash order as written in `Webhook#payload`.
         let body = serde_json::json!({
             "user": { "id": creator.id, "name": creator.name },
-            "room": { "id": room.id, "name": room.name, "path": room_bot_messages_path },
+            "room": { "id": room.id, "name": room.name, "path": room_bot_messages_path, "api_path": room_bot_api_messages_path },
             "message": { "id": message.id, "body": { "html": html, "plain": plain }, "path": message_path },
         });
         Ok(rails_compat::json::encode(&body))

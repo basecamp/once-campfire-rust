@@ -341,7 +341,7 @@ async fn plain_texts(app: &TestApp, message: Message) -> (String, String, String
             let rich_text = &*db.env().rich_text;
             let indexed = conn.query_row("SELECT body FROM message_search_index WHERE rowid = ?", [message.id], |r| r.get(0))?;
             let (push, _, _) = PushSubscription::pushes_for(conn, rich_text, &message, db.env().now())?;
-            let webhook = Webhook::find_by_user(conn, BENDER)?.unwrap().payload(conn, rich_text, &message, "/bot", "/message")?;
+            let webhook = Webhook::find_by_user(conn, BENDER)?.unwrap().payload(conn, rich_text, &message, "/key", "/bot", "/message")?;
             let webhook: serde_json::Value = serde_json::from_str(&webhook).unwrap();
             Ok((indexed, push.body, webhook["message"]["body"]["plain"].as_str().unwrap().to_string()))
         })
@@ -466,6 +466,43 @@ async fn a_forged_host_stays_out_of_the_caches() {
     assert_eq!(honest.status, StatusCode::OK);
     assert!(honest.text().contains("data-copy-to-clipboard-url-value=\"/rooms/"));
     assert!(!honest.text().contains("evil.example"));
+}
+
+/// The key goes in the path or in an `Authorization` header, whose other tokens are passed over.
+#[tokio::test]
+async fn the_bot_api_with_the_key_in_a_header() {
+    let Some(app) = TestApp::boot().await else { return };
+    let mut bot = app.anonymous();
+    let base = format!("/rooms/{ALL_TALK}/bot/messages");
+    let request = |method, path: &str, authorization: &str| Req::new(method, path).header("authorization", authorization);
+    let bearer = format!("Bearer {BENDER_KEY}");
+
+    let index = bot.send(request(Method::GET, &base, &bearer)).await;
+    assert_eq!(index.status, StatusCode::OK, "{}", index.text());
+    let first_id = index.json()[0]["id"].as_i64().unwrap();
+    assert_eq!(index.header("link"), Some(format!("<http://campfire.test{base}?before={first_id}>; rel=\"next\"").as_str()));
+
+    for authorization in [bearer.clone(), format!("Token token=\"{BENDER_KEY}\", for=\"campfire\"")] {
+        let created = bot.send(request(Method::POST, &base, &authorization).body("Beep")).await;
+        assert_eq!(created.status, StatusCode::CREATED, "{}", created.text());
+    }
+    let message = messages_in(&app, ALL_TALK).await.pop().unwrap();
+    assert_eq!(message.creator_id, BENDER);
+    let boosted = bot.send(request(Method::POST, &format!("{base}/{}/boosts", message.id), &bearer).body("+1")).await;
+    assert_eq!(boosted.status, StatusCode::CREATED, "{}", boosted.text());
+    let deleted = bot.send(request(Method::DELETE, &format!("{base}/{}", message.id), &bearer)).await;
+    assert_eq!(deleted.status, StatusCode::NO_CONTENT);
+
+    let with_key = format!("/rooms/{ALL_TALK}/{BENDER_KEY}/messages");
+    let created = bot.send(request(Method::POST, &with_key, "Bearer another-service-token").body("Beep")).await;
+    assert_eq!(created.status, StatusCode::CREATED, "{}", created.text());
+
+    for authorization in ["", "Bearer", "Bearer ", "Bearer another-service-token", &format!("Basic {BENDER_KEY}")] {
+        let refused = bot.send(request(Method::GET, &base, authorization)).await;
+        assert_eq!(refused.location(), Some("http://campfire.test/session/new"), "{authorization}");
+    }
+    let elsewhere = bot.send(request(Method::GET, &format!("/rooms/{ALL_TALK}/messages"), &bearer)).await;
+    assert_eq!(elsewhere.status, StatusCode::FORBIDDEN);
 }
 
 #[tokio::test]

@@ -60,6 +60,7 @@ path!(room_messages(room_id), "/rooms/{room_id}/messages");
 path!(new_room_message(room_id), "/rooms/{room_id}/messages/new");
 path!(room_message(room_id, id), "/rooms/{room_id}/messages/{id}");
 path!(edit_room_message(room_id, id), "/rooms/{room_id}/messages/{id}/edit");
+path!(room_bot_api_messages(room_id), "/rooms/{room_id}/bot/messages");
 path!(room_bot_messages(room_id, bot_key), "/rooms/{room_id}/{bot_key}/messages");
 path!(room_bot_message(room_id, bot_key, id), "/rooms/{room_id}/{bot_key}/messages/{id}");
 path!(room_bot_message_boosts(room_id, bot_key, message_id), "/rooms/{room_id}/{bot_key}/messages/{message_id}/boosts");

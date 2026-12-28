@@ -539,7 +539,9 @@ async fn manages_bots() {
     admin.sign_in(&test.label("emails.david")).await;
     let index = admin.get("/account/bots").await;
     assert_eq!(index.status, StatusCode::OK);
-    assert!(index.text().contains(&test.label("bot_keys.bender")));
+    let key = test.label("bot_keys.bender");
+    assert!(index.text().contains(&format!("/{key}/messages")));
+    assert!(index.text().contains(&format!("Authorization: Bearer {key}")));
 
     let new = admin.get("/account/bots/new").await;
     new.assert_form("/account/bots");

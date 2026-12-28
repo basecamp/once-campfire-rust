@@ -82,6 +82,7 @@ async fn deliver_webhook(app: App, event: Event) -> anyhow::Result<()> {
                 &*db.env().rich_text,
                 &message,
                 &campfire_routes::room_bot_messages(room.id, bot.bot_key()),
+                &campfire_routes::room_bot_api_messages(room.id),
                 &campfire_routes::room_at_message(room.id, message.id),
             )?;
             Ok(Some((bot, room, webhook.url, payload)))

@@ -119,7 +119,7 @@ fn delete(pattern: &'static str, endpoint: &'static str, action: impl Action) ->
     Route::new(Method::DELETE, pattern, endpoint, action)
 }
 
-/// `scope path: ":bot_key", defaults: { format: :json }`
+/// `scope path: "bot"` and `scope path: ":bot_key"`, `defaults: { format: :json }`
 const BOT_DEFAULTS: &[(&str, &str)] = &[("format", "json")];
 /// `scope defaults: { user_id: "me" }`
 const ME_DEFAULTS: &[(&str, &str)] = &[("user_id", "me")];
@@ -217,6 +217,13 @@ static ROUTES: LazyLock<Vec<Route>> = LazyLock::new(|| {
         patch("/rooms/:room_id/messages/:id(.:format)", "messages#update", messages::update),
         put("/rooms/:room_id/messages/:id(.:format)", "messages#update", messages::update),
         delete("/rooms/:room_id/messages/:id(.:format)", "messages#destroy", messages::destroy),
+        post("/rooms/:room_id/bot/messages/:message_id/boosts(.:format)", "messages/boosts/by_bots#create", messages::boosts::by_bots::create).defaults(BOT_DEFAULTS),
+        delete("/rooms/:room_id/bot/messages/:message_id/boosts/:id(.:format)", "messages/boosts/by_bots#destroy", messages::boosts::by_bots::destroy).defaults(BOT_DEFAULTS),
+        get("/rooms/:room_id/bot/messages(.:format)", "messages/by_bots#index", messages::by_bots::index).defaults(BOT_DEFAULTS),
+        post("/rooms/:room_id/bot/messages(.:format)", "messages/by_bots#create", messages::by_bots::create).defaults(BOT_DEFAULTS),
+        patch("/rooms/:room_id/bot/messages/:id(.:format)", "messages/by_bots#update", messages::by_bots::update).defaults(BOT_DEFAULTS),
+        put("/rooms/:room_id/bot/messages/:id(.:format)", "messages/by_bots#update", messages::by_bots::update).defaults(BOT_DEFAULTS),
+        delete("/rooms/:room_id/bot/messages/:id(.:format)", "messages/by_bots#destroy", messages::by_bots::destroy).defaults(BOT_DEFAULTS),
         post("/rooms/:room_id/:bot_key/messages/:message_id/boosts(.:format)", "messages/boosts/by_bots#create", messages::boosts::by_bots::create).defaults(BOT_DEFAULTS),
         delete("/rooms/:room_id/:bot_key/messages/:message_id/boosts/:id(.:format)", "messages/boosts/by_bots#destroy", messages::boosts::by_bots::destroy).defaults(BOT_DEFAULTS),
         get("/rooms/:room_id/:bot_key/messages(.:format)", "messages/by_bots#index", messages::by_bots::index).defaults(BOT_DEFAULTS),
@@ -537,13 +544,15 @@ mod tests {
     /// Controllers the reference routes to but doesn't define (recognize_path raises for them).
     const MISSING_CONTROLLERS: &[&str] = &["rooms/settings"];
 
-    /// Endpoints that newer versions of Campfire route to, which the reference doesn't.
-    const NEWER_ENDPOINTS: &[&str] = &["accounts/custom_styles#show"];
+    /// Routes that newer versions of Campfire have and the reference doesn't.
+    fn is_newer(route: &Route) -> bool {
+        route.endpoint == "accounts/custom_styles#show" || route.pattern.starts_with("/rooms/:room_id/bot/messages")
+    }
 
     #[test]
     fn the_table_is_rails_routes_in_order() {
         let rails = vectors().routes;
-        let ours: Vec<_> = routes().iter().filter(|route| !NEWER_ENDPOINTS.contains(&route.endpoint)).collect();
+        let ours: Vec<_> = routes().iter().filter(|route| !is_newer(route)).collect();
         for (i, (rails, ours)) in rails.iter().zip(&ours).enumerate() {
             let defaults: std::collections::BTreeMap<String, String> =
                 ours.defaults.iter().map(|(k, v)| (k.to_string(), v.to_string())).collect();
@@ -649,11 +658,8 @@ mod tests {
     /// normalized, with their near misses.
     fn corpus() -> std::collections::BTreeSet<String> {
         let vectors = vectors();
-        let seeds = vectors
-            .recognitions
-            .iter()
-            .map(|sample| sample.path.clone())
-            .chain(vectors.routes.iter().flat_map(|route| filled_in(&route.path)));
+        let seeds =
+            vectors.recognitions.iter().map(|sample| sample.path.clone()).chain(routes().iter().flat_map(|route| filled_in(route.pattern)));
         seeds.flat_map(|seed| [normalize_path(&seed), seed]).flat_map(|path| variants(&path)).collect()
     }
 
