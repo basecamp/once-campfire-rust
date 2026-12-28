@@ -45,13 +45,13 @@ pub async fn blobs_proxy(c: &mut Ctx) -> Result {
     let blob = set_blob(c).await?;
     let disposition = c.param_str("disposition").map(str::to_string);
     if let Some(range) = c.request.header("range").filter(|r| !r.trim().is_empty()).map(str::to_string) {
-        return send_blob_byte_range_data(c, &blob, &range);
+        return send_blob_byte_range_data(c, &blob, &range).map(as_download_unless_media);
     }
     if let Some(not_modified) = http_cache_forever(c) {
         return Ok(not_modified);
     }
     let response = send_blob_stream(c, &blob, disposition.as_deref())?;
-    Ok(response.header(header::ACCEPT_RANGES, "bytes"))
+    Ok(as_download_unless_media(response).header(header::ACCEPT_RANGES, "bytes"))
 }
 
 // --- Representations -------------------------------------------------------------------------------
@@ -76,7 +76,7 @@ pub async fn representations_proxy(c: &mut Ctx) -> Result {
         return Ok(not_modified);
     }
     let disposition = c.param_str("disposition").map(str::to_string);
-    send_blob_stream(c, &image, disposition.as_deref())
+    send_blob_stream(c, &image, disposition.as_deref()).map(as_download_unless_media)
 }
 
 /// `ActiveStorage::SetBlob#set_blob`: `Blob.find_signed!(params[:signed_blob_id] || params[:signed_id])`.
@@ -284,6 +284,23 @@ fn send_blob_stream(c: &mut Ctx, blob: &Blob, disposition: Option<&str>) -> Resu
     Ok(with_disposition(response, disposition, blob))
 }
 
+/// What current Campfire serves an upload as: its own type if it's media, a PDF or plain text, and
+/// `application/octet-stream` otherwise, whatever type its URL was signed with. A response with
+/// several ranges keeps the type that says how to split it.
+fn as_download_unless_media(response: Response) -> Response {
+    let served = |content_type: &str| {
+        let media_type = content_type.split(';').next().unwrap_or("").trim().to_ascii_lowercase();
+        ["image/", "video/", "audio/"].iter().any(|kind| media_type.starts_with(kind))
+            || ["application/pdf", "application/octet-stream", "text/plain", "multipart/byteranges"].contains(&media_type.as_str())
+    };
+    match response.headers.get(header::CONTENT_TYPE) {
+        Some(content_type) if !content_type.to_str().is_ok_and(served) => {
+            response.header(header::CONTENT_TYPE, content_types::BINARY_CONTENT_TYPE)
+        }
+        _ => response,
+    }
+}
+
 /// `send_data`/`send_stream`'s `Content-Disposition` for the blob's sanitized filename.
 fn with_disposition(response: Response, disposition: &str, blob: &Blob) -> Response {
     response.header(header::CONTENT_DISPOSITION, &rails_compat::content_disposition::format(disposition, &blob.filename.sanitized()))
@@ -391,7 +408,7 @@ fn stream_parts(parts: Vec<BodyPart>) -> impl futures_util::Stream<Item = std::i
 /// `ActiveStorage::DiskController#show`, plus the initializer's `after_action` cache header.
 pub async fn disk_show(c: &mut Ctx) -> Result {
     let response = disk_serve(c)?;
-    Ok(response.header(header::CACHE_CONTROL, "max-age=3600, public"))
+    Ok(as_download_unless_media(response).header(header::CACHE_CONTROL, "max-age=3600, public"))
 }
 
 fn disk_serve(c: &mut Ctx) -> Result {

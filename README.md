@@ -103,6 +103,8 @@ behavior changes and compatibility limits are listed below.
 
 - **WebSockets:** `permessage-deflate` without context takeover compresses each broadcast once
   for all subscribers. Decoded messages remain identical.
+- **Uploads** that aren't images, video, audio, PDFs or plain text are served as
+  `application/octet-stream`.
 - **CSRF:** `Sec-Fetch-Site` replaces tokens. Writes accept `same-origin` and `same-site`, reject
   `cross-site` and missing headers over HTTPS with 422, and retain the `Origin` check. Plain HTTP
   accepts missing headers with `SameSite=Lax` cookies. Pages omit CSRF tags and fields; old tabs

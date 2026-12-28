@@ -250,6 +250,58 @@ async fn an_upload_without_a_preview_is_posted_as_a_file() {
 }
 
 #[tokio::test]
+async fn a_video_is_posted_with_its_poster() {
+    let Some(app) = TestApp::boot().await else { return };
+    let video = std::fs::read(concat!(env!("CARGO_MANIFEST_DIR"), "/../../reference/test/fixtures/files/alpha-centuri.mov")).unwrap();
+    let upload = Req::new(Method::POST, &format!("/rooms/{ALL_TALK}/messages"))
+        .header("accept", "*/*")
+        .multipart(&[("message[client_message_id]", "video-1")], ("message[attachment]", "alpha.mov", "video/quicktime", &video));
+    let mut david = app.david();
+    let reply = david.write(upload).await;
+    assert_eq!(reply.status, StatusCode::OK, "{}", reply.text());
+    let text = reply.text();
+    let poster = text.split_once(r#" poster=""#).unwrap().1.split_once('"').unwrap().0;
+    assert_eq!(david.get(poster).await.status, StatusCode::FOUND);
+}
+
+#[tokio::test]
+async fn an_upload_that_isnt_media_is_served_as_a_download() {
+    let Some(app) = TestApp::boot().await else { return };
+    let mut david = app.david();
+    for (filename, content_type, bytes, served) in [
+        ("app.js", "text/javascript", &b"alert(1)"[..], "application/octet-stream"),
+        ("notes.txt", "text/plain", b"notes", "text/plain"),
+        ("red.png", "image/png", PNG, "image/png"),
+    ] {
+        let upload = Req::new(Method::POST, &format!("/rooms/{ALL_TALK}/messages"))
+            .header("accept", "*/*")
+            .multipart(&[("message[client_message_id]", filename)], ("message[attachment]", filename, content_type, bytes));
+        assert_eq!(david.write(upload).await.status, StatusCode::OK);
+        let message = messages_in(&app, ALL_TALK).await.pop().unwrap();
+        let blob = app
+            .db()
+            .read(move |conn| Ok(campfire_storage::Blob::attached(conn, "Message", message.id, "attachment").unwrap().unwrap()))
+            .await
+            .unwrap();
+
+        let storage = &app.booted.app.storage;
+        let redirect = campfire_storage::paths::blob_redirect_path(&storage.verifier, &blob, None);
+        let disk = david.get(&redirect).await.location().unwrap().strip_prefix("http://campfire.test").unwrap().to_string();
+        let proxy = redirect.replace("/redirect/", "/proxy/");
+        for path in [&disk, &proxy] {
+            let whole = david.get(path).await;
+            assert_eq!((whole.status, whole.body.as_slice()), (StatusCode::OK, bytes), "{path}");
+            assert_eq!(whole.content_type(), Some(served), "{path}");
+            let start = david.send(Req::new(Method::GET, path).header("range", "bytes=0-1")).await;
+            assert_eq!((start.status, start.content_type()), (StatusCode::PARTIAL_CONTENT, Some(served)), "{path}");
+        }
+        let ranges = david.send(Req::new(Method::GET, &proxy).header("range", "bytes=0-0,2-2")).await;
+        assert_eq!(ranges.status, StatusCode::PARTIAL_CONTENT);
+        assert!(ranges.content_type().unwrap().starts_with("multipart/byteranges; boundary="));
+    }
+}
+
+#[tokio::test]
 async fn only_representations_already_made_are_served() {
     let Some(app) = TestApp::boot().await else { return };
     let mut david = app.david();
