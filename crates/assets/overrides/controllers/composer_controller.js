@@ -162,8 +162,8 @@ export default class extends Controller {
   // Each message has a request of its own, sent once the one before is answered, or has had long enough to be, so
   // that messages keep the order they were written in.
   #send(body, clientMessageId, messages, shown) {
-    const post = () => this.#post(body, clientMessageId, messages)
-    const send = () => Promise.race([ shown.then(post, post), delay(PREVIOUS_MESSAGE_TIMEOUT) ])
+    const post = () => Promise.race([ this.#post(body, clientMessageId, messages), delay(PREVIOUS_MESSAGE_TIMEOUT) ])
+    const send = () => shown.then(post, post)
     this.#sending = this.#sending.then(send, send)
   }
 

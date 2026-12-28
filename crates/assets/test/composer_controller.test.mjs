@@ -156,8 +156,9 @@ test("messages keep their order, and the next draft its text, while the first wa
   await send("second")
   controller.textTarget.value = "third, unfinished"
   shown[1].resolve()
+  room.timeouts.forEach((timeOut) => timeOut())
   await settled()
-  assert.deepEqual(texts(), [])
+  assert.deepEqual(texts(), [], "the time to answer starts once it's sent")
 
   shown[0].resolve()
   await settled()
