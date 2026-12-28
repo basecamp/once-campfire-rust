@@ -262,7 +262,8 @@ fn has_user_specific_response_headers(headers: &HeaderMap) -> bool {
     if cache_control.split(',').map(|d| d.trim().split('=').next().unwrap_or("")).any(|d| d == "private" || d == "no-store") {
         return true;
     }
-    get(header::VARY).split(',').any(|token| token.trim().eq_ignore_ascii_case("cookie"))
+    let mut vary = headers.get_all(header::VARY).iter().filter_map(|v| v.to_str().ok());
+    vary.any(|line| line.split(',').any(|token| token.trim().eq_ignore_ascii_case("cookie")))
 }
 
 /// A streaming gzip or zstd encoder.
@@ -536,6 +537,12 @@ mod tests {
         let mut private = response_with_cc("private");
         private.headers_mut().insert(header::CONTENT_TYPE, HeaderValue::from_static("text/html"));
         let response = compression.apply(compression.negotiate(&request), private, HeaderMerge::Append).await;
+        assert!(!response.headers().contains_key(header::CONTENT_ENCODING));
+        let mut varying = response_with_cc("public");
+        varying.headers_mut().insert(header::CONTENT_TYPE, HeaderValue::from_static("text/html"));
+        varying.headers_mut().append(header::VARY, HeaderValue::from_static("Accept"));
+        varying.headers_mut().append(header::VARY, HeaderValue::from_static("Cookie"));
+        let response = compression.apply(compression.negotiate(&request), varying, HeaderMerge::Append).await;
         assert!(!response.headers().contains_key(header::CONTENT_ENCODING));
     }
 

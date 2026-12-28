@@ -156,7 +156,7 @@ pub fn cache_lifetime(status: StatusCode, headers: &HeaderMap) -> Option<Duratio
     if !(200..=399).contains(&status) || status == 304 {
         return None;
     }
-    if first(headers, &header::VARY).contains('*') {
+    if varying_names(headers).iter().any(|name| name.contains('*')) {
         return None;
     }
     let cache_control = first(headers, &header::CACHE_CONTROL);
@@ -171,6 +171,13 @@ pub fn cache_lifetime(status: StatusCode, headers: &HeaderMap) -> Option<Duratio
 /// `Header.Get`: the first value, or "".
 fn first<'a>(headers: &'a HeaderMap, name: &HeaderName) -> &'a str {
     headers.get(name).and_then(|v| v.to_str().ok()).unwrap_or("")
+}
+
+/// The names on every `Vary` line, lowercased.
+fn varying_names(headers: &HeaderMap) -> Vec<String> {
+    let lines = headers.get_all(header::VARY).iter().map(|line| String::from_utf8_lossy(line.as_bytes()));
+    let names = lines.flat_map(|line| line.split(',').map(|name| name.trim().to_ascii_lowercase()).collect::<Vec<_>>());
+    names.filter(|name| !name.is_empty()).collect()
 }
 
 /// `Variant`: the cache key for a request, given the headers its response varies on.
@@ -200,14 +207,9 @@ impl Variant {
 
     /// `SetResponseHeader`: vary on the response's `Vary` names (canonical, sorted).
     pub fn set_response_headers(&mut self, headers: &HeaderMap) {
-        let vary = first(headers, &header::VARY);
-        self.names = if vary.is_empty() {
-            Vec::new()
-        } else {
-            let mut names: Vec<String> = vary.split(',').map(|n| n.trim().to_ascii_lowercase()).collect();
-            names.sort();
-            names
-        };
+        self.names = varying_names(headers);
+        self.names.sort();
+        self.names.dedup();
     }
 
     pub fn cache_key(&self) -> String {
@@ -216,7 +218,7 @@ impl Variant {
             key.push('\n');
             key.push_str(name);
             key.push('=');
-            key.push_str(self.request_value(name));
+            key.push_str(&self.request_value(name));
         }
         key
     }
@@ -230,11 +232,13 @@ impl Variant {
     }
 
     pub fn variant_headers(&self) -> Vec<(String, String)> {
-        self.names.iter().map(|name| (name.clone(), self.request_value(name).to_string())).collect()
+        self.names.iter().map(|name| (name.clone(), self.request_value(name))).collect()
     }
 
-    fn request_value(&self, name: &str) -> &str {
-        self.request_headers.get(name).and_then(|v| v.to_str().ok()).unwrap_or("")
+    /// Every value the request gives the header, with a separator that can't be in one.
+    fn request_value(&self, name: &str) -> String {
+        let values = self.request_headers.get_all(name).iter().map(|value| value.as_bytes().escape_ascii().to_string());
+        values.collect::<Vec<_>>().join("\0")
     }
 }
 
@@ -325,6 +329,32 @@ mod tests {
         assert_ne!(gzip.cache_key(), plain.cache_key());
         assert!(gzip.matches(&gzip.variant_headers()));
         assert!(!plain.matches(&gzip.variant_headers()));
+    }
+
+    #[test]
+    fn keys_include_every_vary_line_and_repeated_value() {
+        let vary = headers(&[("vary", "Accept"), ("vary", "Accept-Encoding, Accept")]);
+        let variant = |pairs: &[(&str, &str)]| {
+            let mut request = Request::get("/a").body(()).unwrap();
+            *request.headers_mut() = headers(pairs);
+            let mut variant = Variant::new(&request);
+            variant.set_response_headers(&vary);
+            variant
+        };
+        let first = variant(&[("accept", "text/html"), ("accept", "image/png"), ("accept-encoding", "gzip")]);
+        assert!(first.matches(&first.variant_headers()));
+        for other in [
+            variant(&[("accept", "text/html"), ("accept", "image/webp"), ("accept-encoding", "gzip")]),
+            variant(&[("accept", "text/html"), ("accept-encoding", "gzip")]),
+            variant(&[("accept", "text/html"), ("accept", "image/png"), ("accept-encoding", "br")]),
+        ] {
+            assert_ne!(first.cache_key(), other.cache_key());
+            assert!(!other.matches(&first.variant_headers()));
+        }
+        assert_eq!(
+            cache_lifetime(StatusCode::OK, &headers(&[("cache-control", "public, max-age=60"), ("vary", "Accept"), ("vary", "*")])),
+            None
+        );
     }
 
     /// A body that makes an entry under a one-letter key take `size` bytes.
