@@ -24,3 +24,4 @@ directory.
 | `models/message_paginator.js` | A page of messages takes the place of the ones in it that the list already shows, unless one is being edited |
 | `controllers/rooms_list_controller.js` | Waits for the sidebar to finish loading before reloading it on a new cable connection, and keeps a ping being started in place when it's refreshed. An unread notice from before the room's last read, in any tab, moves the room but doesn't mark it unread |
 | `controllers/read_rooms_controller.js` | Passes on when the room was read |
+| `controllers/room_notifications_controller.js` | Not in the reference: closes a room's notifications once it's read, here or in another tab, except those for messages posted since |

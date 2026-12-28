@@ -116,6 +116,7 @@ fn payloads() {
     let payload = t.read(|c| PushSubscription::payload_for(c, &BasicRichText, &room, &message));
     assert_eq!((payload.title.as_str(), payload.body.as_str()), ("Designers", "David: Hi"));
     assert_eq!(payload.path, format!("/rooms/{}", id("designers")));
+    assert_eq!((payload.room_id, payload.at), (id("designers"), message.created_at));
 
     let attributes = NewMessage { room_id: id("david_and_jason"), creator_id: id("david"), body: Some("Hi".into()), ..Default::default() };
     let message = t.write(move |tx| Message::create(tx, attributes));

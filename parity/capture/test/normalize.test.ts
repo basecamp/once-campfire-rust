@@ -94,9 +94,12 @@ test("compares message elements by the message's record id", () => {
   assert.notEqual(normalizeDocument(remove("messages_rooms_open_1")), normalizeDocument(remove("messages_rooms_open_2")))
 })
 
-test("leaves out the script that posts push subscriptions again", () => {
+test("leaves out the scripts the reference doesn't have", () => {
   const page = (pin = "", preload = "", element = "") => `<head><script type="importmap">{"imports":{"application":"/a.js"${pin}}}</script>${preload}</head><body><p>Hi</p>${element}</body>`
   const path = "/assets/controllers/push_subscription_sync_controller-0123abcd.js"
+  assert.equal(normalizeDocument(page()), normalizeDocument(page(
+    `,"controllers/room_notifications_controller":"/assets/controllers/room_notifications_controller-0123abcd.js"`,
+    `<link rel="modulepreload" href="/assets/controllers/room_notifications_controller-0123abcd.js">`)))
   assert.equal(normalizeDocument(page()), normalizeDocument(page(
     `,"controllers/push_subscription_sync_controller":"${path}"`,
     `<link rel="modulepreload" href="${path}">`,
@@ -109,4 +112,12 @@ test("custom styles match in the page or in a stylesheet", () => {
   assert.equal(inline, page(`<link rel="stylesheet" href="/account/custom_styles?v=1" data-turbo-track="reload" />`))
   assert.notEqual(inline, page(""))
   assert.notEqual(inline, page(`<link rel="stylesheet" href="/assets/base.css" data-turbo-track="reload" />`))
+})
+
+test("a sidebar that closes the notifications of a read room is the same as one that doesn't", () => {
+  const sidebar = (controllers: string, actions: string) =>
+    `<turbo-frame data-controller="rooms-list read-rooms ${controllers}turbo-frame" data-action="read-rooms:read->rooms-list#read ${actions}turbo:frame-load->rooms-list#loaded"></turbo-frame>`
+  const close = "presence:present@window->room-notifications#close read-rooms:read->room-notifications#close "
+  assert.equal(normalizeDocument(sidebar("", "")), normalizeDocument(sidebar("room-notifications ", close)))
+  assert.notEqual(normalizeDocument(sidebar("", "")), normalizeDocument(sidebar("other ", close)))
 })

@@ -1,6 +1,7 @@
 //! Loads `tests/golden/a/facts.json` (written by reference-tools/views/a/render.rb) and builds
 //! the `ViewContext` a case was rendered with.
 
+use super::page_differences::with_page_differences;
 use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::OnceLock;
@@ -21,7 +22,7 @@ pub fn facts() -> &'static Value {
 }
 
 pub fn golden(name: &str, ext: &str) -> String {
-    std::fs::read_to_string(golden_dir().join(format!("{name}.{ext}"))).unwrap()
+    with_page_differences(std::fs::read_to_string(golden_dir().join(format!("{name}.{ext}"))).unwrap())
 }
 
 pub fn case(name: &str) -> &'static Value {

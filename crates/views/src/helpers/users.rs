@@ -127,13 +127,13 @@ pub fn sidebar_turbo_frame_tag(src: Option<&str>, content: &str) -> Html {
 pub fn sidebar_turbo_frame_options(src: Option<&str>) -> AttrsView<'_> {
     let data = AttrsView::with_capacity(7)
         .attr("data-turbo-permanent", true)
-        .attr("data-controller", "rooms-list read-rooms turbo-frame")
+        .attr("data-controller", "rooms-list read-rooms room-notifications turbo-frame")
         .attr("data-rooms-list-unread-class", "unread")
         // html_safe in the reference so "->" isn't escaped
         .attr(
             "data-action",
             AttrValue::Safe(
-                "presence:present@window->rooms-list#read read-rooms:read->rooms-list#read turbo:frame-load->rooms-list#loaded refresh-room:visible@window->turbo-frame#reload",
+                "presence:present@window->rooms-list#read read-rooms:read->rooms-list#read presence:present@window->room-notifications#close read-rooms:read->room-notifications#close turbo:frame-load->rooms-list#loaded refresh-room:visible@window->turbo-frame#reload",
             ),
         );
     turbo_frame_options("user_sidebar", src, Some("_top"), data)

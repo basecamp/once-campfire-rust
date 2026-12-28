@@ -103,7 +103,7 @@ function walk(node: any, depth: number, out: string[], options: NormalizeOptions
     }
   }
   const tag = node.tagName as string
-  if (isForgeryToken(tag, node.attrs) || isPushSubscriptionSync(tag, node.attrs)) return
+  if (isForgeryToken(tag, node.attrs) || isNewControllerMarkup(tag, node.attrs)) return
   if (isCustomStyles(tag, node.attrs)) {
     out.push(`${indent}<!-- custom styles -->`)
     return
@@ -140,7 +140,7 @@ function collapse(text: string): string {
 function normalizeJson(text: string): string {
   try {
     const json = JSON.parse(text)
-    if (json?.imports) delete json.imports["controllers/push_subscription_sync_controller"]
+    for (const name of NEW_CONTROLLERS) delete json?.imports?.[`controllers/${name}`]
     return JSON.stringify(json)
   } catch {
     return collapse(text)
@@ -164,12 +164,15 @@ function isCustomStyles(tag: string, attrs: any[]): boolean {
     (tag === "style" || (tag === "link" && /^\/account\/custom_styles\?/.test(attr("href") ?? "")))
 }
 
-// The layout's element that posts the browser's push subscription again once per session, and its
-// script, which the frozen Rails app doesn't have (README, Known differences).
-function isPushSubscriptionSync(tag: string, attrs: any[]): boolean {
+// The controllers the frozen Rails app doesn't have (README, Known differences).
+const NEW_CONTROLLERS = [ "push_subscription_sync_controller", "room_notifications_controller" ]
+
+// The layout's element that posts the browser's push subscription again once per session, and the
+// new controllers' scripts.
+function isNewControllerMarkup(tag: string, attrs: any[]): boolean {
   const attr = (name: string) => attrs.find((a: any) => a.name === name)?.value
   return attr("data-controller") === "push-subscription-sync" ||
-    (tag === "link" && attr("rel") === "modulepreload" && /\/push_subscription_sync_controller-/.test(attr("href") ?? ""))
+    (tag === "link" && attr("rel") === "modulepreload" && NEW_CONTROLLERS.some((name) => attr("href")?.includes(`/${name}-`)))
 }
 
 // A message's "Copy link" button: Rails puts the absolute URL, built from the request's host, in
@@ -188,6 +191,11 @@ const ATTR_DIFFERENCES: [string, string][] = [
   [
     "typing-notifications#stop paste->composer#pasteFiles turbo:submit-end->composer#submitEnd ",
     "composer:submit->typing-notifications#stop paste->composer#pasteFiles ",
+  ],
+  [ "rooms-list read-rooms turbo-frame", "rooms-list read-rooms room-notifications turbo-frame" ],
+  [
+    "read-rooms:read->rooms-list#read turbo:frame-load",
+    "read-rooms:read->rooms-list#read presence:present@window->room-notifications#close read-rooms:read->room-notifications#close turbo:frame-load",
   ],
 ]
 

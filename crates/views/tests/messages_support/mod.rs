@@ -4,9 +4,13 @@
 //! canonical token stream that `reference-tools/views/b/canonical.rb` produces.
 #![allow(dead_code)]
 
+#[path = "../page_differences/mod.rs"]
+mod page_differences;
+
 use std::collections::HashMap;
 use std::path::PathBuf;
 
+use self::page_differences::with_page_differences;
 use campfire_views::{AccountSummary, CurrentUser, Platform, ViewContext};
 use serde::de::DeserializeOwned;
 use serde_json::Value;
@@ -160,20 +164,6 @@ fn with_relative_copy_link(token: String) -> String {
     let path = &url[url.find("://").unwrap() + 3..];
     let path = &path[path.find('/').unwrap()..];
     format!("{}data-copy-to-clipboard-url-value=\"{path}\"{}", &token[..start], &token[value_end + 1..])
-}
-
-/// What the pages have changed since, as current Rails has (README, Known differences): each part of
-/// a tag, in the reference and here.
-const PAGE_DIFFERENCES: &[(&str, &str)] = &[
-    // The composer sends each message itself
-    (
-        "typing-notifications#stop paste->composer#pasteFiles turbo:submit-end->composer#submitEnd ",
-        "composer:submit->typing-notifications#stop paste->composer#pasteFiles ",
-    ),
-];
-
-fn with_page_differences(token: String) -> String {
-    PAGE_DIFFERENCES.iter().fold(token, |token, (reference, ours)| token.replace(reference, ours))
 }
 
 /// The `(id, client_message_id)` of every message in a golden's input.

@@ -28,7 +28,7 @@ pub struct PushSubscription {
 
 /// How long a payload's title and body may be, counted as the bytes they take in the JSON
 /// message. An encrypted Web Push record holds at most 4096 bytes: 4078 of JSON once the padding
-/// and tag are in, and the icon, path and badge take under 150 of that.
+/// and tag are in, and the icon, path, badge, room and time take under 250 of that.
 pub const MAX_PAYLOAD_TITLE_BYTES: usize = 256;
 pub const MAX_PAYLOAD_BODY_BYTES: usize = 3072;
 
@@ -38,6 +38,10 @@ pub struct PushPayload {
     pub title: String,
     pub body: String,
     pub path: String,
+    /// The room, and when the message was posted, as current Rails: a page closes the
+    /// notifications of a room that's read by these.
+    pub room_id: i64,
+    pub at: Timestamp,
 }
 
 impl PushSubscription {
@@ -175,6 +179,8 @@ impl PushSubscription {
             title: truncate_json_string(title, MAX_PAYLOAD_TITLE_BYTES),
             body: truncate_json_string(body, MAX_PAYLOAD_BODY_BYTES),
             path,
+            room_id: room.id,
+            at: message.created_at,
         })
     }
 

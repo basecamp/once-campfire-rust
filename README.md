@@ -123,7 +123,8 @@ behavior changes and compatibility limits are listed below.
   rest. Posting to a room that's gone answers 404, with a stream when the request asks for one.
 - **Unread rooms:** the notices the sidebar gets say when the room was read, or its message posted, so
   one that arrives late doesn't mark a room that was read since. Members who aren't in the room and
-  have nothing unread in it get none.
+  have nothing unread in it get none. Reading a room closes the notifications this browser shows for
+  it, which say what room they're from.
 - **Refreshing a room:** a page that reconnects says which messages it shows, and those deleted
   meanwhile are removed from it. When it missed more than a page of new ones, it's told so and loads
   the rest in order.
