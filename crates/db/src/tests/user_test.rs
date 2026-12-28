@@ -347,7 +347,7 @@ fn only_an_active_user_gets_a_new_session() {
 
 fn change_password(t: &TestDb, label: &str) {
     let mut user = user(t, label);
-    let digest = PasswordDigest::create("another password", 4).unwrap();
+    let digest = PasswordDigest::create(&crate::sql::uuid(), 4).unwrap();
     t.write(move |tx| user.update(tx, UserChanges { password_digest: Some(digest), ..Default::default() }));
 }
 

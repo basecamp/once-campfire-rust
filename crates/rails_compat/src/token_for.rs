@@ -7,9 +7,7 @@ use jiff::{SignedDuration, Timestamp};
 use serde_json::{Value, json};
 
 use crate::Secrets;
-use crate::message_verifier::{Digest, Encoding, MessageVerifier, Serializer};
-
-const SALT: &str = "active_record/token_for";
+use crate::message_verifier::MessageVerifier;
 
 /// A `generates_token_for` declaration.
 #[derive(Debug, Clone, Copy)]
@@ -43,8 +41,7 @@ impl TokenDefinition {
 }
 
 fn verifier(secrets: &Secrets) -> MessageVerifier {
-    let secret = secrets.key_generator.generate_key(SALT, 64);
-    MessageVerifier::new(secret, Digest::Sha1, Encoding::Strict, Serializer::JsonWithFallback { allow_marshal: true })
+    crate::app_verifier(secrets, "active_record/token_for")
 }
 
 #[cfg(test)]

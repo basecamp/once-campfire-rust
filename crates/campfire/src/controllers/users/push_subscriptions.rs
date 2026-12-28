@@ -172,7 +172,7 @@ mod tests {
                 assert!(register(tx, &user, session.id)?);
                 assert_eq!(PushSubscription::for_user(tx.conn(), user.id)?.len(), 1);
 
-                let digest = campfire_db::PasswordDigest::create("another password", 4).unwrap();
+                let digest = campfire_db::PasswordDigest::create(&uuid::Uuid::new_v4().to_string(), 4).unwrap();
                 user.update(tx, UserChanges { password_digest: Some(digest), ..UserChanges::default() })?;
                 assert!(!register(tx, &user, session.id)?);
                 assert!(PushSubscription::for_user(tx.conn(), user.id)?.is_empty());
