@@ -136,6 +136,21 @@ fn an_open_room_destroyed_later_lets_no_one_in_who_joins_the_account_meanwhile()
     assert!(t.read(move |c| Membership::find_by_room_and_user(c, id("pets"), newcomer.id)).is_none());
 }
 
+#[test]
+fn a_room_destroyed_meanwhile_is_not_opened_and_lets_no_one_in() {
+    let t = TestDb::new();
+    let designers = room(&t, "designers");
+    let mut found_before = designers.clone();
+    t.write(move |tx| designers.destroy_later(tx));
+
+    let refused = t.write(move |tx| {
+        Ok([found_before.update(tx, None, Some(RoomType::Open)), found_before.grant_to(tx, &[id("kevin")])].map(|result| result.is_err()))
+    });
+    assert_eq!(refused, [true, true]);
+    assert!(t.read(|c| Room::find(c, id("designers"))).closed());
+    assert!(member_ids(&t, id("designers")).is_empty());
+}
+
 // Rooms::Direct
 
 #[test]

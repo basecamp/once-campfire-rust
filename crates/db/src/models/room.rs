@@ -4,7 +4,7 @@ use rusqlite::types::{FromSql, FromSqlError, FromSqlResult, ToSql, ToSqlOutput, 
 use rusqlite::{Connection, params};
 
 use crate::database::Tx;
-use crate::error::{Errors, OptionalExt, Result};
+use crate::error::{Error, Errors, OptionalExt, Result};
 use crate::events::Event;
 use crate::models::membership::membership_columns;
 use crate::models::user::user_columns;
@@ -228,6 +228,7 @@ impl Room {
         if name.is_none() && room_type.is_none() {
             return Ok(());
         }
+        self.ensure_not_deleted(tx.conn())?;
 
         let now = tx.now();
         if let Some(name) = &name {
@@ -271,6 +272,13 @@ impl Room {
         Ok(())
     }
 
+    /// A request that found the room before [`destroy_later`](Self::destroy_later) took it away must
+    /// not open it, or let anyone back in, while its messages are being destroyed.
+    fn ensure_not_deleted(&self, conn: &Connection) -> Result<()> {
+        let deleted = sql::exists(conn, r#"SELECT 1 AS one FROM "deleted_rooms" WHERE "room_id" = ? LIMIT 1"#, [self.id])?;
+        if deleted { Err(Error::RecordNotFound("Room")) } else { Ok(()) }
+    }
+
     /// The rooms given to [`destroy_later`](Self::destroy_later) that are still there.
     pub fn deleted_ids(conn: &Connection) -> Result<Vec<i64>> {
         let mut statement = conn.prepare_cached(r#"SELECT "room_id" FROM "deleted_rooms" ORDER BY "room_id""#)?;
@@ -298,6 +306,7 @@ impl Room {
     /// `memberships.grant_to(users)`: `Membership.insert_all` with the room's default
     /// involvement, skipping existing members.
     pub fn grant_to(&self, tx: &mut Tx<'_>, user_ids: &[i64]) -> Result<()> {
+        self.ensure_not_deleted(tx.conn())?;
         insert_memberships(tx, self.id, self.room_type.default_involvement(), user_ids)
     }
 
