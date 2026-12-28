@@ -254,6 +254,30 @@ impl Room {
         Ok(())
     }
 
+    /// `room.destroy_later`: takes the room away from its members at once, disconnecting them (with
+    /// reconnect) after commit, and leaves its messages to a job, since destroying them here would
+    /// keep every other write waiting. An open room is closed first, so no one who joins the
+    /// account before the job runs is let in.
+    pub fn destroy_later(&self, tx: &mut Tx<'_>) -> Result<()> {
+        if self.open() {
+            self.clone().update(tx, None, Some(RoomType::Closed))?;
+        }
+        for user_id in self.user_ids(tx.conn())? {
+            tx.emit_after_commit(Event::DisconnectUser { user_id, reconnect: true });
+        }
+        tx.conn().execute_cached(r#"DELETE FROM "memberships" WHERE "memberships"."room_id" = ?"#, [self.id])?;
+        tx.conn().execute_cached(r#"INSERT OR IGNORE INTO "deleted_rooms" ("room_id") VALUES (?)"#, [self.id])?;
+        tx.emit_after_commit(Event::DestroyRoom { room_id: self.id });
+        Ok(())
+    }
+
+    /// The rooms given to [`destroy_later`](Self::destroy_later) that are still there.
+    pub fn deleted_ids(conn: &Connection) -> Result<Vec<i64>> {
+        let mut statement = conn.prepare_cached(r#"SELECT "room_id" FROM "deleted_rooms" ORDER BY "room_id""#)?;
+        let ids = statement.query_map([], |row| row.get(0))?.collect::<rusqlite::Result<_>>()?;
+        Ok(ids)
+    }
+
     /// `room.destroy`: memberships are deleted without callbacks, messages are destroyed.
     pub fn destroy(&self, tx: &mut Tx<'_>) -> Result<()> {
         tx.conn().execute_cached(r#"DELETE FROM "memberships" WHERE "memberships"."room_id" = ?"#, [self.id])?;
@@ -261,6 +285,7 @@ impl Room {
             message.destroy(tx)?;
         }
         tx.conn().execute_cached(r#"DELETE FROM "rooms" WHERE "rooms"."id" = ?"#, [self.id])?;
+        tx.conn().execute_cached(r#"DELETE FROM "deleted_rooms" WHERE "room_id" = ?"#, [self.id])?;
         Ok(())
     }
 

@@ -41,7 +41,7 @@ pub const MIGRATION_VERSIONS: &[&str] = &[
 /// SHA1 of `reference/db/schema.rb`, which `db:schema:load` records in `ar_internal_metadata`.
 pub const SCHEMA_SHA1: &str = "f75da8dad38bfb179ffd757bd7a7c2b3f818bc29";
 
-/// Indexes this app adds to the Rails schema, created on boot when missing (new and existing
+/// What this app adds to the Rails schema, created on boot when missing (new and existing
 /// databases alike). Additive only, so the database still works with the Rails image.
 pub const ADDITIONS: &[&str] = &[
     // A room's messages are paged by `created_at` (`last_page`, `page_before`, `page_after`), and
@@ -52,6 +52,9 @@ pub const ADDITIONS: &[&str] = &[
     // usually a handful, and with nothing on `updated_at` it walked the whole room by `created_at`
     // looking for them: 200 ms at 1M messages, against under 1 ms with this index.
     r#"CREATE INDEX IF NOT EXISTS "index_messages_on_room_id_and_updated_at" ON "messages" ("room_id", "updated_at")"#,
+    // The rooms whose messages a job is deleting (`Room::destroy_later`). Jobs are kept in memory,
+    // so the next boot starts again from here the ones that didn't finish.
+    r#"CREATE TABLE IF NOT EXISTS "deleted_rooms" ("room_id" integer NOT NULL PRIMARY KEY)"#,
 ];
 
 /// `timeout: 5000` in `config/database.yml`.

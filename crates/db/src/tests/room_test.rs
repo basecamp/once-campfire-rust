@@ -1,7 +1,7 @@
 //! `test/models/room_test.rb`, `rooms/direct_test.rb`, `rooms/open_test.rb`
 
 use super::*;
-use crate::{Involvement, Membership, Message, Room, RoomType, User};
+use crate::{Involvement, Membership, Message, NewUser, Room, RoomType, User};
 
 fn member_ids(t: &TestDb, room_id: i64) -> Vec<i64> {
     t.read(|c| Room::find(c, room_id)?.user_ids(c))
@@ -99,6 +99,41 @@ fn destroying_a_room_destroys_its_messages_and_memberships() {
         t.read(|c| crate::sql::count(c, "SELECT COUNT(*) FROM boosts WHERE message_id IN (?, ?)", [id("thirteenth"), id("fourth")])),
         0
     );
+}
+
+#[test]
+fn destroying_a_room_later_takes_it_away_from_its_members_and_leaves_its_messages_to_a_job() {
+    let t = TestDb::new();
+    let designers = room(&t, "designers");
+    let messages = t.read(|c| Message::for_room(c, id("designers"))).len();
+    let members = member_ids(&t, designers.id);
+    assert!(messages > 0 && members.len() > 1);
+    t.sink.take();
+
+    t.write(move |tx| designers.destroy_later(tx));
+    assert!(member_ids(&t, id("designers")).is_empty());
+    assert_eq!(t.read(|c| Message::for_room(c, id("designers"))).len(), messages);
+
+    let mut events = t.events();
+    assert_eq!(events.pop(), Some(Event::DestroyRoom { room_id: id("designers") }));
+    let disconnected: Vec<_> = events
+        .into_iter()
+        .map(|event| match event {
+            Event::DisconnectUser { user_id, reconnect: true } => user_id,
+            event => panic!("{event:?}"),
+        })
+        .collect();
+    assert_eq!(disconnected.into_iter().collect::<std::collections::BTreeSet<_>>(), members.into_iter().collect());
+}
+
+#[test]
+fn an_open_room_destroyed_later_lets_no_one_in_who_joins_the_account_meanwhile() {
+    let t = TestDb::new();
+    let pets = room(&t, "pets");
+    assert!(pets.open());
+    t.write(move |tx| pets.destroy_later(tx));
+    let newcomer = t.write(|tx| User::create(tx, NewUser { name: "Newcomer".into(), ..Default::default() }));
+    assert!(t.read(move |c| Membership::find_by_room_and_user(c, id("pets"), newcomer.id)).is_none());
 }
 
 // Rooms::Direct

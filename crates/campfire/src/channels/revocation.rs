@@ -3,7 +3,7 @@
 //!
 //! The models emit it as `campfire_db::Event::DisconnectUser`:
 //! - membership destroyed (`after_destroy_commit { user.reset_remote_connections }`, which covers
-//!   `revoke_from`, `revise` and room destroy) and sign-out: `reconnect: true`. The client
+//!   `revoke_from` and `revise`), room destroy (`Room#destroy_later`) and sign-out: `reconnect: true`. The client
 //!   reconnects and replays its subscriptions, and the channels turn away the rooms it lost.
 //! - `User#deactivate` and `User::Bannable#ban`: `reconnect: false`, once their transaction has
 //!   committed and the sessions are gone, so a reconnect is refused. (Rails sends it inside the

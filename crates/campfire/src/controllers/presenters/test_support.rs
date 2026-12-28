@@ -60,6 +60,16 @@ impl TestApp {
         std::fs::create_dir_all(dir.path().join("db")).unwrap();
         std::fs::copy(seed.join("db/production.sqlite3"), dir.path().join("db/production.sqlite3")).unwrap();
         copy_dir(&seed.join("storage"), &dir.path().join("files"));
+        Some(Self::boot_in(dir, &[]).await)
+    }
+
+    /// Boots again on the same storage, with more in the environment.
+    pub async fn reboot(self, env: &[(&str, &str)]) -> TestApp {
+        self.booted.jobs.shutdown(std::time::Duration::from_secs(5)).await;
+        Self::boot_in(self._dir, env).await
+    }
+
+    async fn boot_in(dir: tempfile::TempDir, env: &[(&str, &str)]) -> TestApp {
         let root = dir.path().to_string_lossy().into_owned();
         let secret = parity_env("SECRET_KEY_BASE").unwrap();
         let config = Config::from_lookup(|name| match name {
@@ -67,10 +77,10 @@ impl TestApp {
             "DISABLE_SSL" => Some("true".into()),
             "APP_VERSION" | "GIT_REVISION" => Some("parity".into()),
             "CAMPFIRE_STORAGE_PATH" => Some(root.clone()),
-            _ => None,
+            _ => env.iter().find(|(key, _)| *key == name).map(|(_, value)| value.to_string()),
         })
         .unwrap();
-        Some(TestApp { booted: boot(config).await.unwrap(), _dir: dir })
+        TestApp { booted: boot(config).await.unwrap(), _dir: dir }
     }
 
     pub fn db(&self) -> &campfire_db::Database {

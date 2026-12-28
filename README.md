@@ -119,6 +119,9 @@ behavior changes and compatibility limits are listed below.
   `client_message_id`, which is in `data-client-message-id`.
 - **Sessions:** a session starts, and is accepted on requests, uploads and Cable connections,
   only while its user is active.
+- **Deleting a room** takes it away from its members at once, closing their connections so they
+  reconnect without it. A job then deletes its messages, one transaction each. One cut short by a
+  restart goes on at the next boot, from the `deleted_rooms` table this app adds.
 - **Bans:** banning someone skips the private addresses they signed in from, which a ban can't hold.
 - **Cookies:** sessions are written only on change and deleted when empty; `last_room` only on
   change. `session_token` is re-signed on the hourly activity refresh, retaining its rolling

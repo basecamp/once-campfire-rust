@@ -87,7 +87,7 @@ pub async fn destroy_without_room(c: &mut Ctx) -> Result {
 
 pub(crate) async fn destroy_room(c: &mut Ctx, room: Room) -> Result {
     let destroyed = room.clone();
-    c.app().write(move |tx| destroyed.destroy(tx)).await?;
+    c.app().write(move |tx| destroyed.destroy_later(tx)).await?;
     // broadcast_remove_to :rooms, target: [ @room, :list ]
     c.app().broadcasts.room_remove(&room);
     redirect_to_root(c)
