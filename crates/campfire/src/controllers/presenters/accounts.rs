@@ -8,7 +8,9 @@
 #[cfg(test)]
 mod tests;
 
-use campfire_db::{Account, CachedStatements, Connection, Membership, PushSubscription, Room, RoomType, User, placeholders, query_all};
+use campfire_db::{
+    Account, CachedStatements, Connection, Membership, PushSubscription, Role, Room, RoomType, User, placeholders, query_all,
+};
 use campfire_kit::Ctx;
 use campfire_views::Platform;
 use campfire_views::accounts::{Bot, BotForm, BotRoom, HelpContact};
@@ -233,12 +235,11 @@ fn direct_placeholder_users(conn: &Connection, secrets: &Secrets, user: &User) -
 
 // --- Account ---------------------------------------------------------------------------------------
 
-/// AccountsController#account_users: `User.where(status: [ :active, :banned ])` for
-/// administrators, `User.active` otherwise; `.ordered.without_bots`.
-pub fn account_users(conn: &Connection, can_administer: bool) -> campfire_db::Result<Vec<User>> {
+/// `User.visible_to(Current.user).ordered` with a role: administrators also see banned users.
+pub fn account_users(conn: &Connection, can_administer: bool, role: Role) -> campfire_db::Result<Vec<User>> {
     let status = if can_administer { r#""users"."status" IN (0, 2)"# } else { r#""users"."status" = 0"# };
-    let sql = format!(r#"{} WHERE {status} AND "users"."role" != 2 ORDER BY LOWER(name)"#, User::SELECT);
-    User::find_by_sql(conn, &sql, [])
+    let sql = format!(r#"{} WHERE {status} AND "users"."role" = ? ORDER BY LOWER(name)"#, User::SELECT);
+    User::find_by_sql(conn, &sql, [role])
 }
 
 /// A bot row for `accounts/bots/_bot`: its key and `bot.rooms.without_directs.ordered`.

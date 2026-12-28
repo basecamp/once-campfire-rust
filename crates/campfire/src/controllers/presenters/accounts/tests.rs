@@ -677,3 +677,43 @@ async fn qr_codes_and_the_pwa() {
     let worker = browser.get("/service-worker.js").await;
     assert_eq!((worker.status, worker.header("content-type")), (StatusCode::OK, Some("text/javascript; charset=utf-8")));
 }
+
+/// The account settings list every administrator and a page of members, and the next page carries
+/// on from it, banned members included for an administrator.
+#[tokio::test]
+async fn account_members_are_listed_a_page_at_a_time() {
+    let Some(test) = boot_seed("default").await else { return };
+    let db = &test.booted.app.db;
+    db.write(|tx| {
+        tx.conn().execute_batch(
+            "WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 501)
+             INSERT INTO users (name, email_address, role, status, created_at, updated_at)
+             SELECT 'Member ' || i, 'member' || i || '@example.com', 0, CASE WHEN i = 7 THEN 2 ELSE 0 END, '2026-01-01 00:00:00', '2026-01-01 00:00:00' FROM n",
+        )?;
+        Ok(())
+    })
+    .await
+    .unwrap();
+    let listed = |html: String| -> Vec<i64> {
+        html.split(r#"href="/users/"#).skip(1).filter_map(|rest| rest.split('"').next()?.parse().ok()).collect()
+    };
+    let expected = |statuses: &'static str| async move {
+        let sql = format!("SELECT id FROM users WHERE role != 2 AND status IN ({statuses}) ORDER BY id");
+        db.read(move |conn| Ok(conn.prepare(&sql)?.query_map([], |row| row.get::<_, i64>(0))?.collect::<Result<Vec<_>, _>>()?))
+            .await
+            .unwrap()
+    };
+
+    for (email, statuses) in [("david@37signals.com", "0, 2"), ("jz@37signals.com", "0")] {
+        let mut browser = test.browser("198.51.100.22");
+        browser.sign_in(email).await;
+        let mut first = listed(browser.get("/account/edit").await.text());
+        let next = browser.request(Method::GET, "/account/users?page=2", &[("accept", "text/vnd.turbo-stream.html")], None).await;
+        assert_eq!(next.status, StatusCode::OK);
+        let next = listed(next.text());
+        assert!(!next.is_empty(), "{email}");
+        first.extend(next);
+        first.sort();
+        assert_eq!(first, expected(statuses).await, "{email}");
+    }
+}

@@ -213,26 +213,6 @@ impl User {
         query_all(conn, concat!("SELECT ", user_columns!(), r#" FROM "users" WHERE "users"."status" = 0"#), [], Self::from_row)
     }
 
-    /// `User.active.filtered_by(query).ordered`
-    pub fn active_filtered_by_ordered(conn: &Connection, query: &str) -> Result<Vec<Self>> {
-        query_all(
-            conn,
-            concat!("SELECT ", user_columns!(), r#" FROM "users" WHERE "users"."status" = 0 AND (name like ?) ORDER BY LOWER(name)"#),
-            [format!("%{query}%")],
-            Self::from_row,
-        )
-    }
-
-    /// `User.active.ordered.without_bots`
-    pub fn active_ordered_without_bots(conn: &Connection) -> Result<Vec<Self>> {
-        query_all(
-            conn,
-            concat!("SELECT ", user_columns!(), r#" FROM "users" WHERE "users"."status" = 0 AND "users"."role" != 2 ORDER BY LOWER(name)"#),
-            [],
-            Self::from_row,
-        )
-    }
-
     /// `User.active_bots.ordered`
     pub fn active_bots_ordered(conn: &Connection) -> Result<Vec<Self>> {
         query_all(
