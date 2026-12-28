@@ -25,3 +25,7 @@ directory.
 | `controllers/rooms_list_controller.js` | Waits for the sidebar to finish loading before reloading it on a new cable connection, and keeps a ping being started in place when it's refreshed. An unread notice from before the room's last read, in any tab, moves the room but doesn't mark it unread |
 | `controllers/read_rooms_controller.js` | Passes on when the room was read |
 | `controllers/room_notifications_controller.js` | Not in the reference: closes a room's notifications once it's read, here or in another tab, except those for messages posted since |
+| `actiontext.css` | The composer and the message editor scroll past 15 lines |
+| `base.css` | A room hidden from the sidebar is faded less, so it can be read |
+| `inputs.css` | A file input's own text never shows |
+| `messages.css` | The menu of a message being edited shows above the messages after it. A failed message is faded less, and its time only once |

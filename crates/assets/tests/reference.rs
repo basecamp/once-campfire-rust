@@ -122,8 +122,8 @@ fn compiled_files_are_byte_identical_to_the_reference_precompile() {
 #[test]
 fn stylesheet_link_tag_all_matches_the_reference() {
     let tags = campfire_assets::stylesheet_link_tag_all(&[("data-turbo-track", "reload")]);
-    assert_eq!(tags.html, fixture("stylesheet_link_tag_all.html"));
-    assert_eq!(campfire_assets::append_preload_links("", &tags.preload_links), fixture("link_header.txt"));
+    assert_eq!(as_reference(&tags.html), fixture("stylesheet_link_tag_all.html"));
+    assert_eq!(as_reference(&campfire_assets::append_preload_links("", &tags.preload_links)), fixture("link_header.txt"));
 }
 
 #[test]
@@ -229,4 +229,51 @@ fn multiple_ranges_are_multipart() {
     let body = String::from_utf8_lossy(&response.body);
     assert!(body.starts_with("\r\n--AaB03x\r\ncontent-type: audio/mpeg\r\ncontent-range: bytes 0-1/"));
     assert!(body.ends_with("\r\n--AaB03x--\r\n"));
+}
+
+/// A stylesheet in `overrides/` replaces the reference's whole file, so it has to keep the rest of it.
+#[test]
+fn overridden_stylesheets_keep_the_rest_of_the_reference() {
+    let changes: &[(&str, &[(&str, &str)])] = &[
+        (
+            "actiontext.css",
+            &[(
+                "    min-height: 24px;\n",
+                "    min-height: 24px;\n\n    /* Scroll long drafts instead of growing over the conversation. Capped\n       on the content so the rich text toolbar below it stays in view */\n    .lexxy-editor__content {\n      max-block-size: 15lh;\n      overflow-y: auto;\n    }\n",
+            )],
+        ),
+        (
+            "base.css",
+            &[(".membership-item:has(.btn.invisible) {\n  opacity: 0.5;\n", ".membership-item:has(.btn.invisible) {\n  opacity: 0.6;\n")],
+        ),
+        (
+            "inputs.css",
+            &[(
+                "    border-radius: 50%;\n    inline-size: 100%;\n    overflow: clip;\n",
+                "    border-radius: 50%;\n    color: transparent;\n    inline-size: 100%;\n    overflow: clip;\n",
+            )],
+        ),
+        (
+            "messages.css",
+            &[
+                ("  &:has([open]) {\n", "  &:has(.lexxy-prompt-menu--visible) {\n    z-index: 1;\n  }\n\n  &:has([open]) {\n"),
+                (
+                    "  &.message--failed {\n    opacity: 0.5;\n",
+                    "  &.message--failed {\n    opacity: 0.6;\n\n    /* The message is faded already */\n    .message__permalink {\n      opacity: 1;\n    }\n",
+                ),
+            ],
+        ),
+    ];
+    let overridden: Vec<String> = override_files().into_iter().filter(|file| file.ends_with(".css")).collect();
+    assert_eq!(overridden.len(), changes.len());
+    let crate_dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+    for (name, changes) in changes {
+        let reference = std::fs::read_to_string(crate_dir.join("../../reference/app/assets/stylesheets").join(name)).unwrap();
+        let expected = changes.iter().fold(reference, |css, (theirs, ours)| {
+            assert_eq!(css.matches(theirs).count(), 1, "{name}: {theirs}");
+            css.replace(theirs, ours)
+        });
+        let digested = campfire_assets::manifest().iter().find(|(logical, _)| logical == name).unwrap().1;
+        assert_eq!(String::from_utf8(get(&format!("/assets/{digested}")).body.to_vec()).unwrap(), expected, "{name}");
+    }
 }

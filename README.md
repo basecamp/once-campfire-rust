@@ -122,6 +122,8 @@ behavior changes and compatibility limits are listed below.
 - **Markup:** the inline boost link opens the keyboard on a phone, the administrator's email link has only
   the address, and member lists, editors and the ping field have the roles and names screen readers
   need.
+- **Styles:** failed messages and hidden rooms are easier to read, long drafts scroll after 15 lines, and
+  a message editor's menus show above the messages after it.
 - **Composer:** each message is posted with its own request, once the one before it is answered or
   after ten seconds, and one that fails, or a file that does, is marked failed without stopping the
   rest. Posting to a room that's gone answers 404, with a stream when the request asks for one.
