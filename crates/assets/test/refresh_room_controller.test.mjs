@@ -74,6 +74,13 @@ test("a room whose connection dropped twice stays online once it's back", async 
   assert.equal(page.reconnects, 0)
 })
 
+test("a room that was left doesn't take the next one offline", async () => {
+  const page = await roomPage()
+  page.controller.disconnect()
+  page.run(5_000)
+  assert.deepEqual(page.events, [])
+})
+
 test("a refresh is told which messages the page shows", async () => {
   const page = await roomPage()
   page.shown.push({ dataset: { messageId: "7" } }, { dataset: { messageId: "9" } })

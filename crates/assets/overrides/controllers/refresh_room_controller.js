@@ -31,6 +31,7 @@ export default class extends Controller {
   }
 
   disconnect() {
+    clearTimeout(this.#offlineTimer)
     clearTimeout(this.#reconnectTimer)
     this.channel?.unsubscribe()
   }
