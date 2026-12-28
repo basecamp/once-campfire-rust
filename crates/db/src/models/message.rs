@@ -1,6 +1,8 @@
 //! `reference/app/models/message.rb` and `message/*.rb` (Attachment, Mentionee, Pagination,
 //! Searchable; Broadcasts belong to the app).
 
+use std::collections::HashSet;
+
 use rusqlite::{Connection, params};
 
 use crate::database::Tx;
@@ -15,6 +17,9 @@ use crate::time::Timestamp;
 pub const PAGE_SIZE: i64 = 40;
 
 const RECORD_TYPE: &str = "Message";
+
+/// How many ids a query takes at once, within SQLite's limit of 32,766 bound values.
+const MESSAGE_IDS_BATCH: usize = 1_000;
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct Message {
@@ -182,6 +187,20 @@ impl Message {
         values.extend(excluding.iter().map(|id| rusqlite::types::Value::from(*id)));
         values.push(time.to_db().into());
         Ok(reversed(query_all(conn, &sql, rusqlite::params_from_iter(values), Self::from_row)?))
+    }
+
+    /// `ids - room.messages.where(id: ids).ids`: those of `ids` that aren't messages of the room.
+    pub fn ids_missing_from_room(conn: &Connection, room_id: i64, ids: Vec<i64>) -> Result<Vec<i64>> {
+        let mut found = HashSet::new();
+        for ids in ids.chunks(MESSAGE_IDS_BATCH) {
+            let sql = format!(
+                r#"SELECT "messages"."id" FROM "messages" WHERE "messages"."room_id" = ? AND "messages"."id" IN ({})"#,
+                placeholders(ids.len())
+            );
+            let values = rusqlite::params_from_iter(std::iter::once(&room_id).chain(ids));
+            found.extend(query_all(conn, &sql, values, |row| row.get::<_, i64>(0))?);
+        }
+        Ok(ids.into_iter().filter(|id| !found.contains(id)).collect())
     }
 
     /// `room.messages.before(message).exists?`

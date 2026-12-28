@@ -1,7 +1,7 @@
 //! Request-level tests for the room controllers, against the `default` parity seed.
 
 use axum::http::{Method, StatusCode};
-use campfire_db::{Membership, Room, RoomType};
+use campfire_db::{Membership, Message, Room, RoomType};
 
 use crate::controllers::presenters::test_support::*;
 
@@ -194,6 +194,32 @@ async fn refresh_streams_messages_since_a_time() {
     let html_only = david.get(&format!("/rooms/{ALL_TALK}/refresh?since=0")).await;
     assert_eq!(html_only.status, StatusCode::NOT_ACCEPTABLE);
     assert_eq!(david.get(&format!("/rooms/{DIRECT_KEVIN_BENDER}/refresh")).await.status, StatusCode::NOT_FOUND);
+}
+
+/// The page says which messages it shows, and those gone from the room are removed. One in another
+/// room is answered as one that's gone.
+#[tokio::test]
+async fn refresh_removes_the_messages_gone_from_the_room() {
+    let Some(app) = TestApp::boot().await else { return };
+    let mut david = app.david();
+    let newest = |room_id| app.db().read(move |conn| Ok(Message::last_page(conn, room_id)?.pop().unwrap()));
+    let here = newest(ALL_TALK).await.unwrap();
+    let elsewhere = newest(DIRECT_KEVIN_BENDER).await.unwrap();
+    let mut refresh = async |shown: String| {
+        let request = Req::new(Method::GET, &format!("/rooms/{ALL_TALK}/refresh?since=99999999999999&shown={shown}"));
+        let reply = david.send(request.header("accept", "text/vnd.turbo-stream.html")).await;
+        assert_eq!(reply.status, StatusCode::OK, "{}", reply.text());
+        reply.text().to_string()
+    };
+    let removing = |id: i64| format!("  <turbo-stream action=\"remove\" target=\"message_{id}\"></turbo-stream>\n");
+
+    assert_eq!(refresh(here.id.to_string()).await, "\n");
+    assert_eq!(
+        refresh(format!("{},999999999,{},,x", here.id, elsewhere.id)).await,
+        format!("\n{}{}{}", removing(999_999_999), removing(elsewhere.id), removing(0))
+    );
+    let many = (900_000_001..900_002_501).map(|id: i64| id.to_string()).collect::<Vec<_>>().join(",");
+    assert_eq!(refresh(many).await.matches("<turbo-stream").count(), 2_500);
 }
 
 #[tokio::test]

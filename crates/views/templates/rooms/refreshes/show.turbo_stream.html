@@ -1,6 +1,6 @@
 {#- reference/app/views/rooms/refreshes/show.turbo_stream.erb, byte for byte as Erubi renders it:
     the append (when there are new messages), then the blank line between the two blocks (so an
-    empty refresh is "\n", which Rack::ETag digests), then one indented line per replace. -#}
+    empty refresh is "\n", which Rack::ETag digests), then one indented line per replace, and one per message removed. -#}
 {%- if !refresh.new_messages.is_empty() -%}
 <turbo-stream action="append" target="{{ crate::messages::room_dom_id(*refresh.room_kind, *refresh.room_id, "messages") }}"><template>
   {% for message in refresh.new_messages %}{{ crate::messages::cached_message_item(ctx, message) }}{% endfor %}
@@ -8,4 +8,7 @@
 {%- endif %}
 {% for message in refresh.updated_messages -%}
 {{ "  " }}<turbo-stream action="replace" target="{{ message.dom_id("") }}"><template>{{ crate::messages::cached_message_item(ctx, message) }}</template></turbo-stream>
+{% endfor -%}
+{%- for id in refresh.deleted_message_ids %}
+{{- "  " }}<turbo-stream action="remove" target="message_{{ id }}"></turbo-stream>
 {% endfor -%}

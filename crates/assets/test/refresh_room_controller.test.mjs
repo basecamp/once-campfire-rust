@@ -22,7 +22,7 @@ async function roomPage() {
     loadedAtValue: 100,
     urlValue: "/rooms/1/refresh",
     dispatch: (name) => page.events.push(name),
-    get messageTargets() { return page.shown.map((messageId) => ({ dataset: { messageId } })) },
+    messageTargets: page.shown,
   })
   page.receive = (messageUpdatedAt) => page.controller.messageTargetConnected({ dataset: { messageUpdatedAt } })
   page.run = (within) => {
@@ -72,4 +72,11 @@ test("a room whose connection dropped twice stays online once it's back", async 
   page.run(5_000)
   assert.deepEqual(page.events, [ "online", "online" ])
   assert.equal(page.reconnects, 0)
+})
+
+test("a refresh is told which messages the page shows", async () => {
+  const page = await roomPage()
+  page.shown.push({ dataset: { messageId: "7" } }, { dataset: { messageId: "9" } })
+  page.connected()
+  assert.deepEqual(page.refreshes.map(({ shown }) => shown), [ "7,9" ])
 })
