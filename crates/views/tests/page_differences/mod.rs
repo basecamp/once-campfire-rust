@@ -14,6 +14,12 @@ const PAGE_DIFFERENCES: &[(&str, &str)] = &[
         "read-rooms:read->rooms-list#read turbo:frame-load",
         "read-rooms:read->rooms-list#read presence:present@window->room-notifications#close read-rooms:read->room-notifications#close turbo:frame-load",
     ),
+    // The inline boost link opens the keyboard
+    (r#" action="soft-keyboard#open""#, r#" data-action="soft-keyboard#open""#),
+    // The administrator's address, without their name
+    ("mailto:&quot;David&quot; &lt;david@37signals.com&gt;", "mailto:david@37signals.com"),
+    // Two unmatched closing tags in the flash
+    (r#" width="24" height="24" /></span>"#, r#" width="24" height="24" />"#),
 ];
 
 pub fn with_page_differences(html: String) -> String {

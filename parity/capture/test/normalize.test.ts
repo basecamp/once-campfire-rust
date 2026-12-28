@@ -130,3 +130,10 @@ test("leaves out the notice for browsers that can't reach a push service", () =>
   assert.equal(normalizeDocument(notices()), normalizeDocument(notices(` aria-labelledby="${title}"`, ` id="${title}"`, notice)))
   assert.notEqual(normalizeDocument(notices()), normalizeDocument(notices("", "", "<dialog></dialog>")))
 })
+
+test("the inline boost link and the administrator's address are the same as the reference's", () => {
+  const same = (reference: string, ours: string) => assert.equal(normalizeDocument(reference), normalizeDocument(ours))
+  same(`<a class="btn" action="soft-keyboard#open">+</a>`, `<a class="btn" data-action="soft-keyboard#open">+</a>`)
+  same(`<a href="mailto:&quot;Ann&quot; &lt;ann@example.com&gt;">Ann</a>`, `<a href="mailto:ann@example.com">Ann</a>`)
+  same(`<div><img src="/a.svg"></span></div>`, `<div><img src="/a.svg"></div>`)
+})

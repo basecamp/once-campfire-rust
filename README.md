@@ -119,6 +119,8 @@ behavior changes and compatibility limits are listed below.
   subscription P-256 key. Notification bodies are truncated with an ellipsis at 3 KB and titles at
   256 bytes. `VAPID_SUBJECT` is configurable. Delivery timeouts are 10 seconds per connect/read and
   30 seconds overall.
+- **Markup:** the inline boost link opens the keyboard on a phone, and the administrator's email link
+  has only the address.
 - **Composer:** each message is posted with its own request, once the one before it is answered or
   after ten seconds, and one that fails, or a file that does, is marked failed without stopping the
   rest. Posting to a room that's gone answers 404, with a stream when the request asks for one.

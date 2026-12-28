@@ -110,6 +110,7 @@ function walk(node: any, depth: number, out: string[], options: NormalizeOptions
   }
   const attrs = node.attrs
     .filter((a: any) => !isNoticeName(a))
+    .map(boostAction)
     .map((a: any) => relativeCopyLink(node.attrs, a))
     .sort((a: any, b: any) => a.name.localeCompare(b.name))
     .map((a: any) => formatAttr(tag, a.name, maskAttr(tag, a.name, a.value, node.attrs, options)))
@@ -186,6 +187,12 @@ function isNoticeName(attr: any): boolean {
   return ["id", "aria-labelledby"].includes(attr.name) && attr.value.startsWith("notifications_not_allowed_title_")
 }
 
+// The inline boost link's `action`, which the frozen Rails app doesn't write as the data attribute
+// Stimulus reads (README, Known differences).
+function boostAction(attr: any): any {
+  return attr.name === "action" && attr.value === "soft-keyboard#open" ? { ...attr, name: "data-action" } : attr
+}
+
 // A message's "Copy link" button: Rails puts the absolute URL, built from the request's host, in
 // the content value; the Rust app caches that markup for every request, so it carries the path in
 // a url value that its copy-to-clipboard controller makes absolute (README, Known differences).
@@ -198,7 +205,7 @@ function relativeCopyLink(attrs: any[], attr: any): any {
 
 // What the pages have changed in attributes since the frozen Rails app, as current Rails has
 // (README, Known differences): each part of a value, there and here.
-const ATTR_DIFFERENCES: [string, string][] = [
+const ATTR_DIFFERENCES: [string | RegExp, string][] = [
   [
     "typing-notifications#stop paste->composer#pasteFiles turbo:submit-end->composer#submitEnd ",
     "composer:submit->typing-notifications#stop paste->composer#pasteFiles ",
@@ -208,10 +215,11 @@ const ATTR_DIFFERENCES: [string, string][] = [
     "read-rooms:read->rooms-list#read turbo:frame-load",
     "read-rooms:read->rooms-list#read presence:present@window->room-notifications#close read-rooms:read->room-notifications#close turbo:frame-load",
   ],
+  [ /^mailto:".*" <(.*)>$/, "mailto:$1" ],
 ]
 
 function maskAttr(tag: string, name: string, value: string, attrs: any[], options: NormalizeOptions): string {
-  value = ATTR_DIFFERENCES.reduce((value, [reference, ours]) => value.replaceAll(reference, ours), value)
+  value = ATTR_DIFFERENCES.reduce((value, [reference, ours]) => value.replace(reference, ours), value)
   const attr = (n: string) => attrs.find((a: any) => a.name === n)?.value
   if (name === "nonce" || (tag === "meta" && attr("name") === "csp-nonce" && name === "content")) return "«nonce»"
   const epochMs = relativeEpoch(name, value, options)

@@ -1,5 +1,5 @@
 {% if let Some(owner) = help_contact %}  <div class="txt-align-center margin-block-double full-width">
-    {% filter link_to("mailto:\"" ~ owner.name ~ "\" <" ~ owner.email_address ~ ">", h::attrs().class("btn center").title("Email " ~ owner.name)) %}
+    {% filter link_to("mailto:" ~ owner.email_address, h::attrs().class("btn center").title("Email " ~ owner.name)) %}
       {{ h::image_tag(ctx, "lifebuoy.svg", h::attrs().aria_hidden()) }}
       <span>{{ owner.email_address }}</span>
 {% endfilter %}
