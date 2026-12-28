@@ -499,6 +499,19 @@ async fn the_bot_api() {
     assert_eq!(updated.status, StatusCode::OK, "{}", updated.text());
     assert_eq!(updated.json()["body"]["plain_text"], "Beep edited");
 
+    // A blank edit is refused, like a blank post, and so is a body that isn't UTF-8.
+    let edit =
+        |body: &'static [u8]| Req::new(Method::PUT, &format!("{base}/{}", message.id)).header("content-type", "text/plain").body(body);
+    assert_eq!(bot.send(edit(b"")).await.status, StatusCode::UNPROCESSABLE_ENTITY);
+    assert_eq!(bot.send(edit(b"   ")).await.status, StatusCode::UNPROCESSABLE_ENTITY);
+    assert_eq!(bot.send(edit(b"caf\xe9")).await.status, StatusCode::BAD_REQUEST);
+    let posted = Req::new(Method::POST, &base).header("content-type", "text/plain").body(b"caf\xe9");
+    assert_eq!(bot.send(posted).await.status, StatusCode::BAD_REQUEST);
+    let boosted = Req::new(Method::POST, &format!("{base}/{}/boosts", message.id)).header("content-type", "text/plain").body(b"\xe9");
+    assert_eq!(bot.send(boosted).await.status, StatusCode::BAD_REQUEST);
+    let id = message.id;
+    assert_eq!(app.db().read(move |conn| Message::find(conn, id)?.body_html(conn)).await.unwrap().as_deref(), Some("Beep edited"));
+
     // An attachment replaces the message's attachment (and keeps the body), like Rails'
     // `update!(attachment:)`; a second one replaces the first; "" removes it.
     let attached = |app: &TestApp, id: i64| {
