@@ -14,6 +14,7 @@ export default class extends Controller {
   #paginator
   #formatter
   #scrollManager
+  #heldMessages = []
 
   // Lifecycle
 
@@ -64,6 +65,11 @@ export default class extends Controller {
       const upToDate = this.#paginator.upToDate
 
       if (upToDate) {
+        if (event.detail.newStream.hasAttribute("incomplete")) {
+          this.#paginator.upToDate = false
+          this.latestTarget.hidden = false
+        }
+
         event.detail.render = async (streamElement) => {
           const didScroll = await this.#scrollManager.autoscroll(false, async () => {
             const messageIds = this.#messageIdsIn(streamElement)
@@ -81,8 +87,12 @@ export default class extends Controller {
           }
         }
       } else {
+        this.#heldMessages.push(event.detail.newStream.templateContent)
+        event.detail.render = () => {}
         this.latestTarget.hidden = false
       }
+    } else if (event.detail.newStream.action === "remove") {
+      this.#removeFromHeldMessages(target)
     }
   }
 
@@ -124,6 +134,7 @@ export default class extends Controller {
 
   #allContentViewed() {
     this.latestTarget.hidden = true
+    this.#appendHeldMessages()
   }
 
 
@@ -148,6 +159,26 @@ export default class extends Controller {
   async #ensureUpToDate() {
     if (!this.#paginator.upToDate) {
       await this.#paginator.resetToLastPage()
+      this.#appendHeldMessages()
+    }
+  }
+
+  // Messages that arrived while the list was catching up, now that it has: those past its end, as the
+  // others it fetched on the way.
+  #appendHeldMessages() {
+    const end = Math.max(0, ...Array.from(this.messagesTarget.children, (element) => this.#sortValue(element)))
+    const messages = this.#heldMessages.splice(0).flatMap((fragment) => Array.from(fragment.querySelectorAll(".message")))
+
+    for (const message of messages.sort((a, b) => this.#sortValue(a) - this.#sortValue(b))) {
+      if (this.#sortValue(message) >= end && !document.getElementById(message.id)) {
+        this.messagesTarget.append(message)
+      }
+    }
+  }
+
+  #removeFromHeldMessages(id) {
+    for (const fragment of this.#heldMessages) {
+      fragment.getElementById(id)?.remove()
     }
   }
 

@@ -122,7 +122,8 @@ behavior changes and compatibility limits are listed below.
   after ten seconds, and one that fails, or a file that does, is marked failed without stopping the
   rest. Posting to a room that's gone answers 404, with a stream when the request asks for one.
 - **Refreshing a room:** a page that reconnects says which messages it shows, and those deleted
-  meanwhile are removed from it.
+  meanwhile are removed from it. When it missed more than a page of new ones, it's told so and loads
+  the rest in order.
 - **Replies:** the quoted copy of a message shows a mention as its plain text.
 - **Message elements:** ids such as `message_1` come from the message's record id rather than its
   `client_message_id`, which is in `data-client-message-id`.

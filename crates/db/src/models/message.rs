@@ -180,6 +180,15 @@ impl Message {
         query_all(conn, &sql, params![room_id, time], Self::from_row)
     }
 
+    /// `room.messages.created_since(time).paged?`: whether more were created than that page holds.
+    pub fn created_since_paged(conn: &Connection, room_id: i64, time: Timestamp) -> Result<bool> {
+        sql::exists(
+            conn,
+            &format!(r#"SELECT 1 FROM "messages" WHERE "messages"."room_id" = ? AND (created_at > ?) LIMIT 1 OFFSET {PAGE_SIZE}"#),
+            params![room_id, time],
+        )
+    }
+
     /// `room.messages.without(excluding).page_updated_since(time)`
     pub fn page_updated_since(conn: &Connection, room_id: i64, time: Timestamp, excluding: &[i64]) -> Result<Vec<Self>> {
         let sql = page_updated_since_sql(excluding.len());

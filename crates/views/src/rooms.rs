@@ -139,6 +139,9 @@ pub struct RefreshView {
     pub room_id: i64,
     pub room_kind: RoomKind,
     pub new_messages: Vec<MessageItem>,
+    /// More were created than `new_messages` holds: the page loads the rest as it does on scrolling down.
+    #[serde(default)]
+    pub incomplete: bool,
     pub updated_messages: Vec<MessageItem>,
     #[serde(default)]
     pub deleted_message_ids: Vec<i64>,

@@ -13,7 +13,7 @@ directory.
 | `lib/autocomplete/base_autocomplete_handler.js` | Asks for JSON (`Accept: application/json`). The reference passes `{ as: "json" }`, a `@rails/request.js` option, to plain `fetch`, gets HTML and never shows the new-ping suggestions |
 | `install-edge.svg` | New: a copy of `external/install-edge.svg` where `pwa/_install_instructions` looks for it. Rails can't find it, so Edge gets a 500 on profile and room pages |
 | `controllers/reply_controller.js` | A mention in the quoted message is replaced by a text node, as in the current Rails app |
-| `controllers/messages_controller.js` | A posted message takes the place of the pending one the composer showed by the client message id they share, since message element ids come from the record's id. The messages a refresh brings each go in their place |
+| `controllers/messages_controller.js` | A posted message takes the place of the pending one the composer showed by the client message id they share, since message element ids come from the record's id. The messages a refresh brings each go in their place, and when it couldn't bring them all the list pages on from there, holding back those that arrive live until it has caught up |
 | `controllers/notifications_controller.js` | Only a refused endpoint (422) unsubscribes the browser, not any failed response |
 | `controllers/push_subscription_sync_controller.js` | New, in the layout: posts the browser's push subscription again once per session, since changing the password removes the account's subscriptions |
 | `controllers/composer_controller.js` | Posts each message with its own request, after the one before, instead of submitting the form, which cancels the one before. A message or file that fails is marked failed and the rest are still sent |
@@ -21,3 +21,4 @@ directory.
 | `models/client_message.js` | Fills the pending message's template in one pass, so typed text that looks like a placeholder or a replacement pattern shows as it is |
 | `controllers/presence_controller.js` | Counts as present on every subscription, as the server does, and a hidden room is reported absent again after a reconnect |
 | `controllers/refresh_room_controller.js` | The next refresh starts at the last message that arrived while connected. Tries once to reconnect one to two seconds after the connection drops, before Action Cable does, and one drop after another leaves a single timer to go offline. Sends the ids of the messages the page shows, so the refresh removes those deleted meanwhile |
+| `models/message_paginator.js` | A page of messages takes the place of the ones in it that the list already shows, unless one is being edited |

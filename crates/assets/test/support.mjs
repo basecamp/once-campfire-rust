@@ -10,7 +10,7 @@ export function loadController(path, imports = {}) {
 
 export function loadClass(path, imports = {}) {
   const source = readFileSync(new URL(`../overrides/${path}`, import.meta.url), "utf8")
-    .replace(/^import .*$/gm, "")
+    .replace(/^import [^"]*".*"$/gm, "")
     .replace("export default class", "return class")
   const bindings = { Controller, ...imports }
   return new Function(...Object.keys(bindings), source)(...Object.values(bindings))

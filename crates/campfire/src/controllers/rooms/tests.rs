@@ -189,6 +189,13 @@ async fn refresh_streams_messages_since_a_time() {
         .await;
     assert_eq!(reply.status, StatusCode::OK, "{}", reply.text());
     assert_eq!(reply.content_type(), Some("text/vnd.turbo-stream.html; charset=utf-8"));
+    let since_the_start = r#"<turbo-stream incomplete="true" action="append" target="messages_rooms_closed_486777696">"#;
+    assert!(reply.text().starts_with(since_the_start), "more than a page: {}", reply.text());
+
+    let page = app.db().read(|conn| Message::last_page(conn, ALL_TALK)).await.unwrap();
+    let last_but_one = page[page.len() - 2].created_at.jiff().as_millisecond();
+    let request = Req::new(Method::GET, &format!("/rooms/{ALL_TALK}/refresh?since={last_but_one}"));
+    let reply = david.send(request.header("accept", "text/vnd.turbo-stream.html")).await;
     assert!(reply.text().starts_with(r#"<turbo-stream action="append" target="messages_rooms_closed_486777696">"#), "{}", reply.text());
 
     let html_only = david.get(&format!("/rooms/{ALL_TALK}/refresh?since=0")).await;

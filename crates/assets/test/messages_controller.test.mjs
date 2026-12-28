@@ -122,3 +122,31 @@ test("the messages a refresh brings go before one that arrived live meanwhile", 
   await page.stream("append", "messages", [ 3, 4, 5 ])
   assert.deepEqual(page.list.ids, [ 1, 2, 3, 4, 5, 6 ])
 })
+
+test("a list that's catching up holds the messages that arrive until it has", async () => {
+  const page = room(1, 2)
+  await page.stream("append", "messages", [ 3, 4 ], [ "incomplete" ])
+  assert.deepEqual([ page.list.ids, page.paginator.upToDate, page.latest.hidden ], [ [ 1, 2, 3, 4 ], false, false ])
+
+  await page.stream("append", "messages", [ 9 ])
+  await page.stream("append", "messages", [ 8 ])
+  await page.stream("append", "messages", [ 7 ])
+  await page.stream("append", "messages", [ 5 ])
+  await page.stream("remove", "message_8")
+  assert.deepEqual(page.list.ids, [ 1, 2, 3, 4 ])
+
+  // The pages it missed
+  for (const id of [ 5, 6 ]) page.list.append(new Message(id))
+  page.paginator.upToDate = true
+  page.allContentViewed()
+  assert.deepEqual([ page.list.ids, page.latest.hidden ], [ [ 1, 2, 3, 4, 5, 6, 7, 9 ], true ])
+})
+
+test("going to the latest message brings the ones held", async () => {
+  const page = room(1, 2)
+  await page.stream("append", "messages", [ 3 ], [ "incomplete" ])
+  await page.stream("append", "messages", [ 9 ])
+  assert.deepEqual(page.list.ids, [ 1, 2, 3 ])
+  await page.controller.returnToLatest()
+  assert.deepEqual(page.list.ids, [ 1, 2, 3, 9 ])
+})

@@ -2,7 +2,7 @@
     the append (when there are new messages), then the blank line between the two blocks (so an
     empty refresh is "\n", which Rack::ETag digests), then one indented line per replace, and one per message removed. -#}
 {%- if !refresh.new_messages.is_empty() -%}
-<turbo-stream action="append" target="{{ crate::messages::room_dom_id(*refresh.room_kind, *refresh.room_id, "messages") }}"><template>
+<turbo-stream {% if refresh.incomplete %}incomplete="true" {% endif %}action="append" target="{{ crate::messages::room_dom_id(*refresh.room_kind, *refresh.room_id, "messages") }}"><template>
   {% for message in refresh.new_messages %}{{ crate::messages::cached_message_item(ctx, message) }}{% endfor %}
 </template></turbo-stream>
 {%- endif %}

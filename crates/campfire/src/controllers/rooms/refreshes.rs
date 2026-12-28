@@ -26,6 +26,7 @@ pub async fn show(c: &mut Ctx) -> Result {
         .read_offloaded(move |conn| {
             let deleted_message_ids = Message::ids_missing_from_room(conn, room.id, shown_message_ids)?;
             let new_messages = Message::page_created_since(conn, room.id, last_updated_at)?;
+            let incomplete = Message::created_since_paged(conn, room.id, last_updated_at)?;
             let new_ids: Vec<i64> = new_messages.iter().map(|message| message.id).collect();
             let updated_messages = Message::page_updated_since(conn, room.id, last_updated_at, &new_ids)?;
             let presenter = Presenter::new(conn, &app, request_host);
@@ -34,6 +35,7 @@ pub async fn show(c: &mut Ctx) -> Result {
                     room_id: room.id,
                     room_kind: room_kind(room.room_type),
                     new_messages: presenter.messages(&new_messages)?,
+                    incomplete,
                     updated_messages: presenter.messages(&updated_messages)?,
                     deleted_message_ids,
                 })
