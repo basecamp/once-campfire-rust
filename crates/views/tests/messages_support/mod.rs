@@ -122,7 +122,7 @@ impl Golden {
 
     pub fn assert_dom(&self, actual_html: &str) {
         let expected = self.expected();
-        let actual = tokens(actual_html);
+        let actual = without_push_service_notice(tokens(actual_html));
         if self.kind == "page" {
             let regions = regions(&expected);
             assert!(!regions.is_empty(), "{}: no regions in reference", self.name);
@@ -151,6 +151,37 @@ fn without_forgery_tokens(expected: Vec<String>) -> Vec<String> {
         }
     }
     out
+}
+
+/// Our tokens without the notice for browsers that can't reach a push service, and without the name
+/// of the one for notifications that aren't allowed, which the reference doesn't have (README, Known
+/// differences).
+fn without_push_service_notice(actual: Vec<String>) -> Vec<String> {
+    let mut out = Vec::with_capacity(actual.len());
+    let mut in_notice = false;
+    for token in actual {
+        let started = token.starts_with("<dialog ") && token.contains(r#"data-notifications-target="noPushServiceNotice""#);
+        in_notice |= started;
+        if in_notice {
+            in_notice = token != "</dialog>";
+            continue;
+        }
+        let named = token.starts_with("<dialog ") || token.starts_with("<h1 ");
+        match token.strip_prefix('#') {
+            Some(text) => push_text(&mut out, text),
+            None if named && token.contains("notifications_not_allowed_title") => out.push(without_name(&token)),
+            None => out.push(token),
+        }
+    }
+    out
+}
+
+/// A tag without its `id` or `aria-labelledby`.
+fn without_name(tag: &str) -> String {
+    [" aria-labelledby=\"", " id=\""].iter().fold(tag.to_string(), |tag, attribute| match tag.split_once(attribute) {
+        Some((before, rest)) => format!("{before}{}", rest.split_once('"').unwrap().1),
+        None => tag,
+    })
 }
 
 /// A message's "Copy link" button carries the message's path, which the browser makes absolute,

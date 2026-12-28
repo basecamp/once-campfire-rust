@@ -14,7 +14,7 @@ directory.
 | `install-edge.svg` | New: a copy of `external/install-edge.svg` where `pwa/_install_instructions` looks for it. Rails can't find it, so Edge gets a 500 on profile and room pages |
 | `controllers/reply_controller.js` | A mention in the quoted message is replaced by a text node, as in the current Rails app |
 | `controllers/messages_controller.js` | A posted message takes the place of the pending one the composer showed by the client message id they share, since message element ids come from the record's id. The messages a refresh brings each go in their place, and when it couldn't bring them all the list pages on from there, holding back those that arrive live until it has caught up |
-| `controllers/notifications_controller.js` | Only a refused endpoint (422) unsubscribes the browser, not any failed response |
+| `controllers/notifications_controller.js` | Only a refused endpoint (422) unsubscribes the browser, not any failed response. Subscribes once the service worker is active, and a browser that can't reach a push service gets a notice that says so |
 | `controllers/push_subscription_sync_controller.js` | New, in the layout: posts the browser's push subscription again once per session, since changing the password removes the account's subscriptions |
 | `controllers/composer_controller.js` | Posts each message with its own request, after the one before, instead of submitting the form, which cancels the one before. A message or file that fails is marked failed and the rest are still sent |
 | `controllers/filter_controller.js` | Quotes and escapes the typed text in the selector, so names with spaces and punctuation are found |

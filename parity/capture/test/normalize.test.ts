@@ -121,3 +121,12 @@ test("a sidebar that closes the notifications of a read room is the same as one 
   assert.equal(normalizeDocument(sidebar("", "")), normalizeDocument(sidebar("room-notifications ", close)))
   assert.notEqual(normalizeDocument(sidebar("", "")), normalizeDocument(sidebar("other ", close)))
 })
+
+test("leaves out the notice for browsers that can't reach a push service", () => {
+  const notices = (name = "", id = "", more = "") =>
+    `<span><dialog data-notifications-target="notAllowedNotice"${name}><h1${id}>Notifications aren’t allowed</h1></dialog>${more}</span>`
+  const title = "notifications_not_allowed_title_rooms_open_1"
+  const notice = `<dialog data-notifications-target="noPushServiceNotice"><h1>This browser can’t get notifications</h1></dialog>`
+  assert.equal(normalizeDocument(notices()), normalizeDocument(notices(` aria-labelledby="${title}"`, ` id="${title}"`, notice)))
+  assert.notEqual(normalizeDocument(notices()), normalizeDocument(notices("", "", "<dialog></dialog>")))
+})

@@ -103,12 +103,13 @@ function walk(node: any, depth: number, out: string[], options: NormalizeOptions
     }
   }
   const tag = node.tagName as string
-  if (isForgeryToken(tag, node.attrs) || isNewControllerMarkup(tag, node.attrs)) return
+  if (isForgeryToken(tag, node.attrs) || isNewControllerMarkup(tag, node.attrs) || isPushServiceNotice(node.attrs)) return
   if (isCustomStyles(tag, node.attrs)) {
     out.push(`${indent}<!-- custom styles -->`)
     return
   }
   const attrs = node.attrs
+    .filter((a: any) => !isNoticeName(a))
     .map((a: any) => relativeCopyLink(node.attrs, a))
     .sort((a: any, b: any) => a.name.localeCompare(b.name))
     .map((a: any) => formatAttr(tag, a.name, maskAttr(tag, a.name, a.value, node.attrs, options)))
@@ -173,6 +174,16 @@ function isNewControllerMarkup(tag: string, attrs: any[]): boolean {
   const attr = (name: string) => attrs.find((a: any) => a.name === name)?.value
   return attr("data-controller") === "push-subscription-sync" ||
     (tag === "link" && attr("rel") === "modulepreload" && NEW_CONTROLLERS.some((name) => attr("href")?.includes(`/${name}-`)))
+}
+
+// The bell's notice for browsers that can't reach a push service, and the name of the one for
+// notifications that aren't allowed, which the frozen Rails app doesn't have (README, Known differences).
+function isPushServiceNotice(attrs: any[]): boolean {
+  return attrs.some((a: any) => a.name === "data-notifications-target" && a.value === "noPushServiceNotice")
+}
+
+function isNoticeName(attr: any): boolean {
+  return ["id", "aria-labelledby"].includes(attr.name) && attr.value.startsWith("notifications_not_allowed_title_")
 }
 
 // A message's "Copy link" button: Rails puts the absolute URL, built from the request's host, in
