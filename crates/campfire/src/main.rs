@@ -5,6 +5,7 @@ mod app;
 mod channels;
 mod concerns;
 mod config;
+mod content_security_policy;
 mod controllers;
 mod integrations;
 mod jobs;

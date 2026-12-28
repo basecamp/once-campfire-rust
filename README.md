@@ -103,6 +103,8 @@ behavior changes and compatibility limits are listed below.
 
 - **WebSockets:** `permessage-deflate` without context takeover compresses each broadcast once
   for all subscribers. Decoded messages remain identical.
+- **Scripts:** pages run only the app's own, those under `/assets/` and the import map's.
+  `DISABLE_CONTENT_SECURITY_POLICY=true` allows others, for a proxy or customization that adds some.
 - **Uploads** that aren't images, video, audio, PDFs or plain text are served as
   `application/octet-stream`.
 - **CSRF:** `Sec-Fetch-Site` replaces tokens. Writes accept `same-origin` and `same-site`, reject

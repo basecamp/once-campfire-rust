@@ -205,7 +205,12 @@ async fn dispatch_with_fragment_cache(c: &mut Ctx) -> campfire_kit::Result {
     let snapshot = crate::response_cache::Snapshot::capture(c);
     c.set_current(snapshot);
     let cache = crate::response_cache::fragments(c);
-    Scoped::new(cache, controllers::dispatch(c)).await
+    match Scoped::new(cache, controllers::dispatch(c)).await {
+        Ok(response) => Ok(crate::content_security_policy::apply(c, response)),
+        // A before action's page, such as the one for too many sign-in attempts.
+        Err(campfire_kit::Error::Halt(response)) => campfire_kit::halt(crate::content_security_policy::apply(c, *response)),
+        Err(error) => Err(error),
+    }
 }
 
 /// `ActionDispatch::Static`: serve `public/` (including digested `/assets`) before routing.
