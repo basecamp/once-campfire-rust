@@ -17,7 +17,6 @@ function composer({ upload } = {}) {
   const ComposerController = loadController("composer_controller.js", {
     post: (url, { body }) => new Promise((resolve, reject) => room.posts.push({ url, body, answer: resolve, drop: reject })),
     FileUploader: class { constructor(file, url, id) { Object.assign(this, { file, id }) } upload() { return upload(this) } },
-    nextFrame: async () => {},
     onNextEventLoopTick() {},
     delay: () => new Promise((resolve) => room.timeouts.push(resolve)),
     escapeHTML: (text) => text,
@@ -26,7 +25,7 @@ function composer({ upload } = {}) {
     localStorage: { getItem() {}, setItem() {}, removeItem() {} },
     document: { createElement: () => ({ setAttribute() {}, dataset: {} }) },
   })
-  const text = { value: "", focus() {}, get isBlank() { return !this.value } }
+  const text = { value: "", focus() {}, get isBlank() { return !this.value }, toString() { return this.value } }
   const clientid = { value: "" }
   const controller = Object.assign(new ComposerController(), {
     element: { action: "/rooms/1/messages", classList: { remove() {} }, text, clientid },
@@ -148,8 +147,36 @@ test("a message is sent as it was written when the composer goes offline meanwhi
   assert.deepEqual(room.failed, [])
 })
 
+test("messages keep their order, and the next draft its text, while the first waits to be shown", async () => {
+  const { room, messages, controller, send, texts } = composer()
+  const shown = []
+  messages.insertPendingMessage = (_id, node) => new Promise((resolve) => shown.push({ node, resolve }))
+  await send("first")
+  assert.equal(controller.textTarget.value, "")
+  await send("second")
+  controller.textTarget.value = "third, unfinished"
+  shown[1].resolve()
+  await settled()
+  assert.deepEqual(texts(), [])
+
+  shown[0].resolve()
+  await settled()
+  room.posts[0].answer(posted)
+  await settled()
+  assert.deepEqual(texts(), [ "first", "second" ])
+  assert.deepEqual(shown.map(({ node }) => [ node.value, `${node}` ]), [ [ "first", "first" ], [ "second", "second" ] ])
+  assert.equal(controller.textTarget.value, "third, unfinished")
+})
+
+test("a message that can't be shown is sent", async () => {
+  const { messages, send, texts } = composer()
+  messages.insertPendingMessage = async () => { throw new Error("offline") }
+  await send("written")
+  assert.deepEqual(texts(), [ "written" ])
+})
+
 test("an upload is posted only when it's answered with a stream", async () => {
-  const answers = [ [ 200, "text/vnd.turbo-stream.html; charset=utf-8", true ], [ 200, "text/html", false ], [ 500, "text/html", false ], [ 0, null, false ] ]
+  const answers = [ [ 200, "text/vnd.turbo-stream.html; charset=utf-8", true ], [ 200, "text/html", false ], [ 404, "text/vnd.turbo-stream.html", false ], [ 500, "text/html", false ], [ 0, null, false ] ]
   for (const [ status, contentType, posted ] of answers) {
     class XMLHttpRequest {
       static DONE = 4

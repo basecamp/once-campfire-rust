@@ -42,6 +42,33 @@ test("an unread notice older than the room's last read doesn't mark it", async (
   assert.equal(room.unread, true)
 })
 
+test("a read older than the room's last unread message leaves its mark", async () => {
+  let received
+  const RoomsListController = loadController("rooms_list_controller.js", {
+    cable: { subscribeTo: async (_channel, callbacks) => { received = callbacks.received; return {} } },
+    ignoringBriefDisconnects() {},
+    Current: { room: { id: 1 } },
+  })
+  const room = roomElement("2")
+  const controller = Object.assign(new RoomsListController(), {
+    element: { addEventListener() {} },
+    roomTargets: [ room ],
+    unreadClass: "unread",
+    dispatch() {},
+  })
+  await controller.connect()
+
+  received({ roomId: 2, at: 200 })
+  controller.read({ detail: { roomId: 2, at: 175 } })
+  assert.equal(room.unread, true)
+  controller.read({ detail: { roomId: 2, at: 200 } })
+  assert.equal(room.unread, false)
+
+  received({ roomId: 2, at: 300 })
+  controller.read({ detail: { roomId: 2 } })
+  assert.equal(room.unread, false, "opened here")
+})
+
 test("a read in another tab says when it was", async () => {
   let received
   const events = []

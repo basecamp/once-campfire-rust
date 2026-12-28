@@ -1,7 +1,7 @@
 import { Controller } from "@hotwired/stimulus"
 import { post } from "@rails/request.js"
 import FileUploader from "models/file_uploader"
-import { onNextEventLoopTick, nextFrame, delay } from "helpers/timing_helpers"
+import { onNextEventLoopTick, delay } from "helpers/timing_helpers"
 import { escapeHTML } from "helpers/string_helpers"
 
 const PREVIOUS_MESSAGE_TIMEOUT = 10_000
@@ -132,7 +132,7 @@ export default class extends Controller {
     return 'ontouchstart' in window || navigator.maxTouchPoints > 0 || navigator.msMaxTouchPoints > 0;
   }
 
-  async #submitMessage() {
+  #submitMessage() {
     if (this.#validInput()) {
       const clientMessageId = this.#generateClientId()
       const messages = this.messagesOutlet
@@ -141,20 +141,29 @@ export default class extends Controller {
       this.clientidTarget.value = clientMessageId
       const body = new FormData(this.element)
 
-      await messages.insertPendingMessage(clientMessageId, this.textTarget)
-      await nextFrame()
+      // Showing it can wait for the latest messages. By then the next one may be written, or sent.
+      const shown = messages.insertPendingMessage(clientMessageId, this.#writtenText())
 
       this.#reset()
       this.dispatch("submit")
 
-      this.#send(body, clientMessageId, messages)
+      this.#send(body, clientMessageId, messages, shown)
     }
+  }
+
+  // What the editor holds now, for a pending message to show.
+  #writtenText() {
+    const value = this.textTarget.value
+    const plainText = this.textTarget.toString()
+
+    return { value, toString: () => plainText }
   }
 
   // Each message has a request of its own, sent once the one before is answered, or has had long enough to be, so
   // that messages keep the order they were written in.
-  #send(body, clientMessageId, messages) {
-    const send = () => Promise.race([ this.#post(body, clientMessageId, messages), delay(PREVIOUS_MESSAGE_TIMEOUT) ])
+  #send(body, clientMessageId, messages, shown) {
+    const post = () => this.#post(body, clientMessageId, messages)
+    const send = () => Promise.race([ shown.then(post, post), delay(PREVIOUS_MESSAGE_TIMEOUT) ])
     this.#sending = this.#sending.then(send, send)
   }
 

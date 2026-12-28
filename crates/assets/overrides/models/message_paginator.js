@@ -108,7 +108,13 @@ export default class MessagePaginator {
 
   async resetToLastPage() {
     this.upToDate = true
-    await this.#showLastPage()
+
+    try {
+      await this.#showLastPage()
+    } catch (error) {
+      this.upToDate = false
+      throw error
+    }
   }
 
   async trimExcessMessages(top) {

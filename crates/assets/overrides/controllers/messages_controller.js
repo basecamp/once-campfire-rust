@@ -5,6 +5,8 @@ import MessageFormatter, { ThreadStyle } from "models/message_formatter"
 import MessagePaginator from "models/message_paginator"
 import ScrollManager from "models/scroll_manager"
 
+const MAX_HELD_MESSAGES = 300
+
 export default class extends Controller {
   static targets = [ "latest", "message", "body", "messages", "template" ]
   static classes = [ "firstOfDay", "formatted", "me", "mentioned", "threaded" ]
@@ -15,6 +17,7 @@ export default class extends Controller {
   #formatter
   #scrollManager
   #heldMessages = []
+  #catchingUp = null
 
   // Lifecycle
 
@@ -87,7 +90,7 @@ export default class extends Controller {
           }
         }
       } else {
-        this.#heldMessages.push(event.detail.newStream.templateContent)
+        this.#holdMessages(event.detail.newStream.templateContent)
         event.detail.render = () => {}
         this.latestTarget.hidden = false
       }
@@ -114,7 +117,8 @@ export default class extends Controller {
   // Outlet actions
 
   async insertPendingMessage(clientMessageId, node) {
-    await this.#ensureUpToDate()
+    // A message is shown, and sent, even when the latest ones can't be loaded.
+    await this.#ensureUpToDate().catch(() => {})
 
     return this.#scrollManager.autoscroll(true, async () => {
       const message = this.#clientMessage.render(clientMessageId, node)
@@ -156,11 +160,24 @@ export default class extends Controller {
     }
   }
 
+  // Loading the last page replaces the list, so whatever comes meanwhile waits for the same load.
   async #ensureUpToDate() {
     if (!this.#paginator.upToDate) {
-      await this.#paginator.resetToLastPage()
-      this.#appendHeldMessages()
+      this.#catchingUp ??= this.#catchUp().finally(() => this.#catchingUp = null)
     }
+
+    await this.#catchingUp
+  }
+
+  async #catchUp() {
+    await this.#paginator.resetToLastPage()
+    this.#appendHeldMessages()
+  }
+
+  // Only the newest: a list that gets to its end has loaded the others on the way.
+  #holdMessages(fragment) {
+    this.#heldMessages.push(fragment)
+    if (this.#heldMessages.length > MAX_HELD_MESSAGES) this.#heldMessages.shift()
   }
 
   // Messages that arrived while the list was catching up, now that it has: those past its end, as the

@@ -10,6 +10,7 @@ export default class extends Controller {
   #connection = 0
   #discardDirectEditor = false
   #readAt = new Map()
+  #unreadAt = new Map()
 
   async connect() {
     this.element.addEventListener("turbo:click", this.#directNavigation)
@@ -40,10 +41,10 @@ export default class extends Controller {
     const room = this.#findRoomTarget(roomId)
 
     if (at) {
-      this.#readAt.set(Number(roomId), Math.max(Number(at), this.#readAt.get(Number(roomId)) ?? 0))
+      this.#keepLatest(this.#readAt, roomId, at)
     }
 
-    if (room) {
+    if (room && !this.#unreadSince(roomId, at)) {
       room.classList.remove(this.unreadClass)
       this.dispatch("read", { detail: { targetId: roomId } })
     }
@@ -98,6 +99,8 @@ export default class extends Controller {
   #unread({ roomId, at }) {
     const unreadRoom = this.#findRoomTarget(roomId)
 
+    this.#keepLatest(this.#unreadAt, roomId, at)
+
     if (unreadRoom) {
       if (Current.room.id != roomId && !this.#readSince(roomId, at)) {
         unreadRoom.classList.add(this.unreadClass)
@@ -111,6 +114,16 @@ export default class extends Controller {
   // read the room in another tab. It still reorders the room, but doesn't mark it unread.
   #readSince(roomId, at) {
     return Number(at) <= this.#readAt.get(Number(roomId))
+  }
+
+  // Nor does a read notice clear the mark of a message that came after the read. Opening the room here, which has no
+  // time, always does.
+  #unreadSince(roomId, at) {
+    return at && Number(at) < this.#unreadAt.get(Number(roomId))
+  }
+
+  #keepLatest(times, roomId, at) {
+    times.set(Number(roomId), Math.max(Number(at), times.get(Number(roomId)) ?? 0))
   }
 
   #findRoomTarget(roomId) {

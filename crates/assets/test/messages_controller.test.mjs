@@ -3,7 +3,7 @@ import assert from "node:assert/strict"
 import { loadController } from "./support.mjs"
 
 const imports = {
-  ClientMessage: class {},
+  ClientMessage: class { render(id) { return id } },
   MessagePaginator: class {},
   MessageFormatter: class { format() {} },
   ThreadStyle: {},
@@ -149,4 +149,33 @@ test("going to the latest message brings the ones held", async () => {
   assert.deepEqual(page.list.ids, [ 1, 2, 3 ])
   await page.controller.returnToLatest()
   assert.deepEqual(page.list.ids, [ 1, 2, 3, 9 ])
+})
+
+test("only the newest of the messages that arrive are held", async () => {
+  const page = room(1)
+  await page.stream("append", "messages", [ 2 ], [ "incomplete" ])
+  for (let id = 3; id <= 402; id++) await page.stream("append", "messages", [ id ])
+  await page.controller.returnToLatest()
+  assert.equal(page.list.ids.length, 2 + 300)
+  assert.equal(page.list.ids.at(-1), 402)
+})
+
+test("messages sent while the last page loads are shown after it, in order", async () => {
+  const page = room(1, 2)
+  await page.stream("append", "messages", [ 3 ], [ "incomplete" ])
+  const events = []
+  page.list.insertAdjacentHTML = (_position, id) => events.push(id)
+  let load
+  page.paginator.resetToLastPage = async () => { page.paginator.upToDate = true; await new Promise((resolve) => load = resolve); events.push("loaded") }
+
+  const shown = [ page.controller.insertPendingMessage("a", "text"), page.controller.insertPendingMessage("b", "text") ]
+  await new Promise((resolve) => setTimeout(resolve))
+  load()
+  await Promise.all(shown)
+  assert.deepEqual(events, [ "loaded", "a", "b" ])
+
+  page.paginator.upToDate = false
+  page.paginator.resetToLastPage = async () => { throw new Error("offline") }
+  await page.controller.insertPendingMessage("c", "text")
+  assert.deepEqual(events.at(-1), "c")
 })
