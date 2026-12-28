@@ -183,8 +183,9 @@ behavior changes and compatibility limits are listed below.
   embedded in message bodies, which the composer can't create, render ☒.
 - **Malformed rich text:** plain-text extraction failures are logged and use empty text or an
   attachment filename; messages are still indexed, pushed, broadcast and sent to bots. Bodies
-  beyond 400 nesting levels or 400 attributes per element are stored unchanged with empty plain
-  text. These messages render as unrenderable.
+  beyond 400 nesting levels or 400 attributes per element, or over Nokogiri 1.19.8's limit on
+  reopened formatting tags, are stored unchanged with empty plain text. These messages render as
+  unrenderable.
 - **Not ported:** Active Storage streaming's duplicate `session_token` cookie or legacy AES-CBC
   cookies; Campfire uses AES-GCM.
 

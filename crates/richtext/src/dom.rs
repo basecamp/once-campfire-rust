@@ -21,12 +21,19 @@ pub type NodeId = usize;
 pub const MAX_TREE_DEPTH: usize = 400;
 pub const MAX_ATTRIBUTES: usize = 400;
 
-#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+/// Gumbo's limit on the formatting elements it copies to reopen them: this many bytes, and this
+/// many more for each byte of input (`max_cloned_bytes` in Nokogiri 1.19.8's gumbo-parser/src/parser.c).
+const CLONED_BYTES_ALLOWANCE: usize = 32 * 1024 * 1024;
+const CLONED_BYTES_PER_INPUT_BYTE: usize = 128;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
 pub enum ParseError {
     #[error("Document tree depth limit exceeded")]
     TreeDepthExceeded,
     #[error("Attributes per element limit exceeded")]
     TooManyAttributes,
+    #[error("Cloned formatting elements limit exceeded")]
+    TooManyClones,
 }
 
 #[derive(Debug, Clone)]
@@ -594,12 +601,12 @@ fn parse_with_html5ever(html: &str, context: &Context) -> Result<ParsedTree, Par
     };
     let input = BufferQueue::default();
     input.push_back(StrTendril::from(html.strip_prefix('\u{feff}').unwrap_or(html)));
-    let tokenizer = Tokenizer::new(DepthLimit::new(tree_builder, &input), tokenizer_opts);
+    let tokenizer = Tokenizer::new(TreeLimits::new(tree_builder, &input, html.len()), tokenizer_opts);
     while let TokenizerResult::Script(_) = tokenizer.feed(&input) {}
     tokenizer.end();
 
-    if tokenizer.sink.exceeded.get() {
-        Err(ParseError::TreeDepthExceeded)
+    if let Some(error) = tokenizer.sink.exceeded.get() {
+        Err(error)
     } else if tokenizer.too_many_attributes() {
         Err(ParseError::TooManyAttributes)
     } else {
@@ -616,45 +623,58 @@ fn tree_builder_opts() -> TreeBuilderOpts {
     }
 }
 
-/// Gumbo's tree depth limit. Before it reads each token, Gumbo stops, as if the input had ended
-/// there, once the stack of open elements holds more than `max_tree_depth` elements, and Nokogiri
-/// adds one to the limit for a fragment's `html` element (nokogiri's ext/nokogiri/gumbo.c).
+/// Gumbo's limits on the tree. Before it reads each token, Gumbo stops, as if the input had ended
+/// there, once the stack of open elements holds more than `max_tree_depth` elements, or once the
+/// formatting elements it has copied are larger than `max_cloned_bytes`. Nokogiri adds one to the
+/// depth limit for a fragment's `html` element (nokogiri's ext/nokogiri/gumbo.c).
 ///
-/// So the stack is checked as soon as a token has been handled, before the tokenizer reads on:
-/// the next token can be all the rest of the input. Gumbo doesn't check after the end of the
-/// input, though, when text left pending in a table can reopen formatting elements past the limit.
-struct DepthLimit<'input> {
+/// So both are checked as soon as a token has been handled, before the tokenizer reads on: the
+/// next token can be all the rest of the input. Gumbo doesn't check after the end of the input,
+/// though, when text left pending in a table can reopen formatting elements past the limits.
+struct TreeLimits<'input> {
     tree_builder: TreeBuilder<NodeId, Sink>,
     input: &'input BufferQueue,
-    exceeded: Cell<bool>,
+    max_cloned_bytes: usize,
+    exceeded: Cell<Option<ParseError>>,
 }
 
-impl<'input> DepthLimit<'input> {
+impl<'input> TreeLimits<'input> {
     const MAX_OPEN_ELEMENTS: usize = MAX_TREE_DEPTH + 1;
 
-    fn new(tree_builder: TreeBuilder<NodeId, Sink>, input: &'input BufferQueue) -> Self {
-        DepthLimit { tree_builder, input, exceeded: Cell::new(false) }
+    fn new(tree_builder: TreeBuilder<NodeId, Sink>, input: &'input BufferQueue, input_len: usize) -> Self {
+        let max_cloned_bytes = CLONED_BYTES_ALLOWANCE + CLONED_BYTES_PER_INPUT_BYTE * input_len;
+        TreeLimits { tree_builder, input, max_cloned_bytes, exceeded: Cell::new(None) }
+    }
+
+    fn check(&self) -> Result<(), ParseError> {
+        if self.tree_builder.open_elements_len() > Self::MAX_OPEN_ELEMENTS {
+            Err(ParseError::TreeDepthExceeded)
+        } else if self.tree_builder.cloned_bytes() > self.max_cloned_bytes {
+            Err(ParseError::TooManyClones)
+        } else {
+            Ok(())
+        }
     }
 
     /// Stops the tokenizer by taking away the rest of the input. The few tokens it can still make
     /// from what it has already read are ignored.
-    fn stop(&self) {
-        self.exceeded.set(true);
+    fn stop(&self, error: ParseError) {
+        self.exceeded.set(Some(error));
         self.input.replace_with(BufferQueue::default());
     }
 }
 
-impl TokenSink for DepthLimit<'_> {
+impl TokenSink for TreeLimits<'_> {
     type Handle = NodeId;
 
     fn process_token(&self, token: Token, line_number: u64) -> TokenSinkResult<NodeId> {
-        if self.exceeded.get() {
+        if self.exceeded.get().is_some() {
             return TokenSinkResult::Continue;
         }
         let reads_on = !matches!(token, Token::EOFToken);
         let result = self.tree_builder.process_token(token, line_number);
-        if reads_on && self.tree_builder.open_elements_len() > Self::MAX_OPEN_ELEMENTS {
-            self.stop();
+        if reads_on && let Err(error) = self.check() {
+            self.stop(error);
         }
         result
     }
@@ -925,6 +945,21 @@ mod tests {
         assert_eq!(parse(&format!("<p {attributes} a1=again>x</p>")), Err(TooManyAttributes));
         assert_eq!(parse(&format!("<p>x</p {attributes} a401>")), Err(TooManyAttributes));
         assert_eq!(parse(&format!("<p {attributes} a401")), Err(TooManyAttributes));
+    }
+
+    // These answers come from Nokogiri 1.19.8, which added the limit.
+    #[test]
+    fn enforces_gumbo_cloned_formatting_elements_limit() {
+        let title = "x".repeat(32_000);
+        let clones_until_the_limit = |before: &str, reopened: usize| {
+            let html = |times| format!("{before}<p><b title=\"{title}\">x</p>{}", "<p>x</p>".repeat(times));
+            assert_eq!(parse(&html(reopened)), Ok(()));
+            assert_eq!(parse(&html(reopened + 1)), Err(ParseError::TooManyClones));
+        };
+        clones_until_the_limit("", 1203);
+        // The adoption agency copies the formatting element it closes, and those inside it
+        clones_until_the_limit(&format!("<b title=\"{title}\">{}</b>{}", "<div>".repeat(8), "</div>".repeat(8)), 651);
+        clones_until_the_limit(&format!("<b><i title=\"{title}\"><div></b></div></i>"), 1333);
     }
 
     #[test]

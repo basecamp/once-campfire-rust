@@ -133,6 +133,9 @@ pub struct TreeBuilder<Handle, Sink> {
 
     /// Track current line
     current_line: Cell<u64>,
+
+    /// The size of the formatting elements copied so far. (Not upstream: see Cargo.toml.)
+    cloned_bytes: Cell<usize>,
     // WARNING: If you add new fields that contain Handles, you
     // must add them to trace_handles() below to preserve memory
     // safety!
@@ -168,6 +171,7 @@ where
             foster_parenting: Default::default(),
             context_elem: Default::default(),
             current_line: Cell::new(1),
+            cloned_bytes: Cell::new(0),
         }
     }
 
@@ -208,6 +212,7 @@ where
             foster_parenting: Default::default(),
             context_elem: RefCell::new(Some(context_elem)),
             current_line: Cell::new(1),
+            cloned_bytes: Cell::new(0),
         };
 
         // https://html.spec.whatwg.org/multipage/#parsing-html-fragments
@@ -412,6 +417,27 @@ where
     /// How many elements are on the stack of open elements. (Not upstream: see Cargo.toml.)
     pub fn open_elements_len(&self) -> usize {
         self.open_elems.borrow().len()
+    }
+
+    /// The size of the formatting elements copied so far, as Gumbo counts it: its structs for an
+    /// element and its attributes, and their names and values, each with a terminating NUL.
+    /// (Not upstream: see Cargo.toml.)
+    pub fn cloned_bytes(&self) -> usize {
+        self.cloned_bytes.get()
+    }
+
+    /// (Not upstream: see Cargo.toml.)
+    fn count_clone(&self, tag: &Tag) {
+        // sizeof(GumboNode) and sizeof(GumboAttribute) in Nokogiri 1.19.8, on 64 bits
+        const NODE: usize = 160;
+        const ATTRIBUTE: usize = 152;
+        let attributes: usize = tag
+            .attrs
+            .iter()
+            .map(|a| ATTRIBUTE + a.name.local.len() + 1 + a.value.len() + 1)
+            .sum();
+        self.cloned_bytes
+            .set(self.cloned_bytes.get() + NODE + attributes);
     }
 
     /// https://html.spec.whatwg.org/multipage/#appropriate-place-for-inserting-a-node
@@ -831,6 +857,7 @@ where
                     },
                     FormatEntry::Marker => panic!("Found marker during adoption agency"),
                 };
+                self.count_clone(&tag);
                 // FIXME: Is there a way to avoid cloning the attributes twice here (once on their
                 // own, once as part of t.clone() above)?
                 let new_element = create_element(
@@ -863,6 +890,7 @@ where
             self.insert_appropriately(AppendNode(last_node.clone()), Some(common_ancestor));
 
             // 15.
+            self.count_clone(&fmt_elem_tag);
             // FIXME: Is there a way to avoid cloning the attributes twice here (once on their own,
             // once as part of t.clone() above)?
             let new_element = create_element(
@@ -1007,6 +1035,7 @@ where
                     panic!("Found marker during formatting element reconstruction")
                 },
             };
+            self.count_clone(&tag);
 
             // FIXME: Is there a way to avoid cloning the attributes twice here (once on their own,
             // once as part of t.clone() above)?
