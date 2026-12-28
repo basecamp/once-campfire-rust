@@ -365,8 +365,8 @@ impl Room {
         )
     }
 
-    /// `room.receive(message)`, from the message's `after_create_commit`: marks members
-    /// unread, then enqueues the push.
+    /// `room.receive(message)`, while the message is created: marks members unread, and enqueues
+    /// the push after commit.
     pub(crate) fn receive(tx: &mut Tx<'_>, room_id: i64, message: &Message) -> Result<()> {
         Self::unread_memberships(tx, room_id, message)?;
         tx.emit_after_commit(Event::PushMessage { room_id, message_id: message.id });

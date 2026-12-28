@@ -248,9 +248,10 @@ impl Message {
     // Creating, updating, destroying
 
     /// `room.messages.create!` (or `create_with_attachment!` given a blob). Inside the
-    /// transaction: the message, its body (which touches the message), its attachment, and
-    /// the room touch. After commit: the search index, then `room.receive` (unread
-    /// memberships and the push job).
+    /// transaction: the message, its body (which touches the message), its attachment, the room
+    /// touch, the search index, and `room.receive` (unread memberships, and the push job after
+    /// commit). As in current Campfire, so a message is never saved without its search entry or
+    /// its members marked unread.
     pub fn create(tx: &mut Tx<'_>, attributes: NewMessage) -> Result<Self> {
         let now = tx.now();
         let client_message_id = attributes.client_message_id.unwrap_or_else(sql::uuid);
@@ -282,11 +283,8 @@ impl Message {
         }
         Room::touch(tx, message.room_id)?;
 
-        let committed = message.clone();
-        tx.after_commit(move |tx| {
-            committed.create_in_index(tx)?;
-            Room::receive(tx, committed.room_id, &committed)
-        });
+        message.create_in_index(tx)?;
+        Room::receive(tx, message.room_id, &message)?;
         Ok(message)
     }
 
