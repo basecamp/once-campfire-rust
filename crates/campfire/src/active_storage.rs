@@ -20,8 +20,10 @@ use tokio::sync::Semaphore;
 use crate::app::{App, AppCtx};
 use crate::concerns::{find_session_by_cookie, head};
 
-/// `ActiveStorage.service_urls_expire_in`
-const SERVICE_URLS_EXPIRE_IN: i64 = 5 * 60;
+/// `ActiveStorage.service_urls_expire_in`: a day, as in current Campfire. For each piece of a
+/// playing video after the first, a browser asks at the URL the first request was redirected to,
+/// so the video stops once that URL has expired.
+const SERVICE_URLS_EXPIRE_IN: i64 = 24 * 60 * 60;
 /// `http_cache_forever`: `expires_in 100.years`.
 const HUNDRED_YEARS: u64 = 3_155_695_200;
 /// The most image and video jobs (variants, previews, analysis) that run at once.

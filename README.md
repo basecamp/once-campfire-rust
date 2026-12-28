@@ -159,6 +159,7 @@ behavior changes and compatibility limits are listed below.
   pixels in the formats ffmpeg is told to read. A file that can't have one is posted without it, a
   larger avatar or logo shows as initials or the default logo, and only previews already made are
   served.
+- **File links:** a file's disk URL lasts a day, not five minutes, so a paused video can go on.
 - **Request limits:** non-file-upload bodies and direct uploads are capped at 16 MiB (413).
   Nonnumeric direct-upload sizes and oversized QR codes return 422. Page numbers cap at a billion.
 - **Cable limits:** 64 subscriptions per connection, 4 KiB identifiers and 1 MiB messages.
