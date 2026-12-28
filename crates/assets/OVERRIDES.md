@@ -20,4 +20,4 @@ directory.
 | `controllers/filter_controller.js` | Quotes and escapes the typed text in the selector, so names with spaces and punctuation are found |
 | `models/client_message.js` | Fills the pending message's template in one pass, so typed text that looks like a placeholder or a replacement pattern shows as it is |
 | `controllers/presence_controller.js` | Counts as present on every subscription, as the server does, and a hidden room is reported absent again after a reconnect |
-| `controllers/refresh_room_controller.js` | The next refresh starts at the last message that arrived while connected |
+| `controllers/refresh_room_controller.js` | The next refresh starts at the last message that arrived while connected. Tries once to reconnect one to two seconds after the connection drops, before Action Cable does, and one drop after another leaves a single timer to go offline |

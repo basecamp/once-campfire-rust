@@ -47,3 +47,29 @@ test("a refresh starts at the last message that came in while connected", async 
 
   assert.deepEqual(page.refreshes.map(({ since }) => since), [ 100, 200 ])
 })
+
+test("a dropped connection is tried again once, soon, unless the server said not to", async () => {
+  const page = await roomPage()
+  page.connected()
+  page.disconnected({ willAttemptReconnect: true })
+  page.disconnected({ willAttemptReconnect: true })
+  page.run(999)
+  assert.equal(page.reconnects, 0)
+  page.run(2_000)
+  assert.equal(page.reconnects, 1)
+
+  page.disconnected({ willAttemptReconnect: false })
+  page.run(2_000)
+  assert.equal(page.reconnects, 1)
+})
+
+test("a room whose connection dropped twice stays online once it's back", async () => {
+  const page = await roomPage()
+  page.connected()
+  page.disconnected({ willAttemptReconnect: true })
+  page.disconnected({ willAttemptReconnect: true })
+  page.connected()
+  page.run(5_000)
+  assert.deepEqual(page.events, [ "online", "online" ])
+  assert.equal(page.reconnects, 0)
+})
