@@ -187,9 +187,22 @@ async fn create_in_a_room_you_left_renders_room_not_found() {
     let mut david = app.david();
     let reply =
         david.write(Req::new(Method::POST, &format!("/rooms/{DIRECT_KEVIN_BENDER}/messages")).form(&[("message[body]", "hi")])).await;
-    assert_eq!(reply.status, StatusCode::OK);
+    assert_eq!(reply.status, StatusCode::NOT_FOUND);
     assert!(reply.text().contains("This room was deleted."));
     assert!(reply.text().contains("<html"), "in the application layout");
+
+    // The composer asks for a stream, and a room that never existed answers the same.
+    for room_id in [DIRECT_KEVIN_BENDER, 999_999] {
+        let request = Req::new(Method::POST, &format!("/rooms/{room_id}/messages")).form(&[("message[body]", "hi")]);
+        let reply = david.write(request.header("accept", "text/vnd.turbo-stream.html, text/html, application/xhtml+xml")).await;
+        assert_eq!((reply.status, reply.content_type()), (StatusCode::NOT_FOUND, Some("text/vnd.turbo-stream.html; charset=utf-8")));
+        let stream = reply.text();
+        assert!(
+            stream.starts_with(r#"<turbo-stream action="replace" target="composer-frame"><template><turbo-frame id="composer-frame">"#),
+            "{stream}"
+        );
+        assert!(stream.contains("This room was deleted."), "{stream}");
+    }
 
     let missing = david.write(Req::new(Method::POST, &format!("/rooms/{ALL_TALK}/messages")).form(&[("body", "hi")])).await;
     assert_eq!(missing.status, StatusCode::BAD_REQUEST);

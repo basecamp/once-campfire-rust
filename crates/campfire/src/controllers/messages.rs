@@ -460,10 +460,16 @@ pub(crate) async fn present<T: Send + 'static>(
         .await
 }
 
-/// `render action: :room_not_found` (inside the layout).
+/// `render action: :room_not_found, status: :not_found`: a stream into the composer that asked, or
+/// a page (inside the layout).
 async fn render_room_not_found(c: &mut Ctx) -> Result {
-    c.respond_to(&[&format::HTML])?;
-    page::content_in_application_layout(c, StatusCode::OK, |_| views::RoomNotFound.render()).await
+    match c.respond_to(&[&format::HTML, &format::TURBO_STREAM])? {
+        f if *f == format::TURBO_STREAM => {
+            let stream = views::RoomNotFoundStream.render().map_err(Error::internal)?;
+            Ok(c.render(StatusCode::NOT_FOUND, &format::TURBO_STREAM, stream))
+        }
+        _ => page::content_in_application_layout(c, StatusCode::NOT_FOUND, |_| views::RoomNotFound.render()).await,
+    }
 }
 
 #[cfg(test)]

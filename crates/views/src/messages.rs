@@ -383,6 +383,11 @@ pub struct Unrenderable;
 #[template(path = "messages/room_not_found.html")]
 pub struct RoomNotFound;
 
+/// `messages/room_not_found.turbo_stream`: the same, in place of the composer.
+#[derive(Template)]
+#[template(path = "messages/room_not_found.turbo_stream.html")]
+pub struct RoomNotFoundStream;
+
 /// What `messages/edit` needs besides the message.
 #[derive(Clone, Debug, Deserialize, PartialEq)]
 pub struct EditView {

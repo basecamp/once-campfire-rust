@@ -182,7 +182,17 @@ function relativeCopyLink(attrs: any[], attr: any): any {
   return { name: "data-copy-to-clipboard-url-value", value: url[1] }
 }
 
+// What the pages have changed in attributes since the frozen Rails app, as current Rails has
+// (README, Known differences): each part of a value, there and here.
+const ATTR_DIFFERENCES: [string, string][] = [
+  [
+    "typing-notifications#stop paste->composer#pasteFiles turbo:submit-end->composer#submitEnd ",
+    "composer:submit->typing-notifications#stop paste->composer#pasteFiles ",
+  ],
+]
+
 function maskAttr(tag: string, name: string, value: string, attrs: any[], options: NormalizeOptions): string {
+  value = ATTR_DIFFERENCES.reduce((value, [reference, ours]) => value.replaceAll(reference, ours), value)
   const attr = (n: string) => attrs.find((a: any) => a.name === n)?.value
   if (name === "nonce" || (tag === "meta" && attr("name") === "csp-nonce" && name === "content")) return "«nonce»"
   const epochMs = relativeEpoch(name, value, options)

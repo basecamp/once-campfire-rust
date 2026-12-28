@@ -118,6 +118,9 @@ behavior changes and compatibility limits are listed below.
   subscription P-256 key. Notification bodies are truncated with an ellipsis at 3 KB and titles at
   256 bytes. `VAPID_SUBJECT` is configurable. Delivery timeouts are 10 seconds per connect/read and
   30 seconds overall.
+- **Composer:** each message is posted with its own request, once the one before it is answered or
+  after ten seconds, and one that fails, or a file that does, is marked failed without stopping the
+  rest. Posting to a room that's gone answers 404, with a stream when the request asks for one.
 - **Replies:** the quoted copy of a message shows a mention as its plain text.
 - **Message elements:** ids such as `message_1` come from the message's record id rather than its
   `client_message_id`, which is in `data-client-message-id`.

@@ -97,7 +97,7 @@ impl Golden {
         collect_messages(&self.json["input"], &mut messages);
         without_forgery_tokens(serde_json::from_value(self.json["expected"].clone()).unwrap())
             .into_iter()
-            .map(|token| with_record_ids(token, &messages))
+            .map(|token| with_page_differences(with_record_ids(token, &messages)))
             .collect()
     }
 
@@ -160,6 +160,20 @@ fn with_relative_copy_link(token: String) -> String {
     let path = &url[url.find("://").unwrap() + 3..];
     let path = &path[path.find('/').unwrap()..];
     format!("{}data-copy-to-clipboard-url-value=\"{path}\"{}", &token[..start], &token[value_end + 1..])
+}
+
+/// What the pages have changed since, as current Rails has (README, Known differences): each part of
+/// a tag, in the reference and here.
+const PAGE_DIFFERENCES: &[(&str, &str)] = &[
+    // The composer sends each message itself
+    (
+        "typing-notifications#stop paste->composer#pasteFiles turbo:submit-end->composer#submitEnd ",
+        "composer:submit->typing-notifications#stop paste->composer#pasteFiles ",
+    ),
+];
+
+fn with_page_differences(token: String) -> String {
+    PAGE_DIFFERENCES.iter().fold(token, |token, (reference, ours)| token.replace(reference, ours))
 }
 
 /// The `(id, client_message_id)` of every message in a golden's input.

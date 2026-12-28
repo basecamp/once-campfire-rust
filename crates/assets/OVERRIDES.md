@@ -8,7 +8,7 @@ directory.
 
 | File | Differs from the reference by |
 |---|---|
-| `models/file_uploader.js` | No `X-CSRF-Token` header: pages carry no CSRF token (forgery protection is by `Sec-Fetch-Site`) |
+| `models/file_uploader.js` | No `X-CSRF-Token` header: pages carry no CSRF token (forgery protection is by `Sec-Fetch-Site`). Anything but a stream answer means the file wasn't posted |
 | `controllers/copy_to_clipboard_controller.js` | A `url` value: a path, copied as an absolute URL against the page, so the cached message markup that carries it doesn't depend on the request's host |
 | `lib/autocomplete/base_autocomplete_handler.js` | Asks for JSON (`Accept: application/json`). The reference passes `{ as: "json" }`, a `@rails/request.js` option, to plain `fetch`, gets HTML and never shows the new-ping suggestions |
 | `install-edge.svg` | New: a copy of `external/install-edge.svg` where `pwa/_install_instructions` looks for it. Rails can't find it, so Edge gets a 500 on profile and room pages |
@@ -16,3 +16,4 @@ directory.
 | `controllers/messages_controller.js` | A posted message takes the place of the pending one the composer showed by the client message id they share, since message element ids come from the record's id |
 | `controllers/notifications_controller.js` | Only a refused endpoint (422) unsubscribes the browser, not any failed response |
 | `controllers/push_subscription_sync_controller.js` | New, in the layout: posts the browser's push subscription again once per session, since changing the password removes the account's subscriptions |
+| `controllers/composer_controller.js` | Posts each message with its own request, after the one before, instead of submitting the form, which cancels the one before. A message or file that fails is marked failed and the rest are still sent |
