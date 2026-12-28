@@ -167,7 +167,8 @@ behavior changes and compatibility limits are listed below.
 - **Unfurling:** 10 seconds overall, 5 per connect/read, at most 16 concurrent unfurls, and only
   the first 256 attributes of a `meta` tag are read. Timed-out pages unfurl nothing.
 - **Webhooks:** 60 seconds overall, 7 per connect/read. Replies over 100 MB after decompression
-  fail delivery without posting a response.
+  fail delivery without posting a response. A bot that can't be reached replies "Failed to
+  respond"; a blank answer or a status other than 200 posts nothing.
 - **Front server:** `TARGET_PORT` binds loopback and enforces front-server timeouts and
   `MAX_REQUEST_BODY`. Cache keys count toward `CACHE_SIZE`, preserve raw paths/queries, skip URIs
   over 2 KB and forward range requests. Idle HTTP/1 connections close at the shorter of

@@ -55,7 +55,17 @@ impl HttpError {
             if let Some(tls) = e.downcast_ref::<rustls::Error>() {
                 return HttpError::Tls(tls.to_string());
             }
+            if let Some(io) = e.downcast_ref::<io::Error>() {
+                return match io.get_ref().and_then(|e| e.downcast_ref::<rustls::Error>()) {
+                    Some(tls) => HttpError::Tls(tls.to_string()),
+                    None => HttpError::Io(io::Error::new(io.kind(), io.to_string())),
+                };
+            }
             source = e.source();
+        }
+        // `EOFError`: the connection closed before the whole response had come
+        if error.is_incomplete_message() || error.is_closed() || error.is_canceled() {
+            return HttpError::Io(io::Error::new(io::ErrorKind::UnexpectedEof, error.to_string()));
         }
         HttpError::Http(error.to_string())
     }
