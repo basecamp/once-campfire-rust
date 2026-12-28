@@ -137,3 +137,14 @@ test("the inline boost link and the administrator's address are the same as the 
   same(`<a href="mailto:&quot;Ann&quot; &lt;ann@example.com&gt;">Ann</a>`, `<a href="mailto:ann@example.com">Ann</a>`)
   same(`<div><img src="/a.svg"></span></div>`, `<div><img src="/a.svg"></div>`)
 })
+
+test("the roles and names for screen readers are the same as the reference without them", () => {
+  const same = (reference: string, ours: string) => assert.equal(normalizeDocument(reference), normalizeDocument(ours))
+  same(`<turbo-frame id="account_users"><li>Ann</li></turbo-frame>`,
+    `<turbo-frame id="account_users" role="presentation"><li role="listitem">Ann</li></turbo-frame>`)
+  same(`<div data-filter-target="list"></div>`, `<div data-filter-target="list" role="presentation"></div>`)
+  same(`<lexxy-editor aria-multiline="true"></lexxy-editor>`, `<lexxy-editor></lexxy-editor>`)
+  same(`<input id="rooms_direct_user_ids_input"><span class="center">Type names to ping someone…</span>`,
+    `<input id="ping_people"><label class="center" for="ping_people">Type names to ping someone…</label>`)
+  assert.notEqual(normalizeDocument(`<div></div>`), normalizeDocument(`<div role="presentation"></div>`))
+})

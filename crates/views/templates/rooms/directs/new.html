@@ -16,7 +16,7 @@
 
           {% include "users/autocompletables/_template.html" %}
 
-          <input autocomplete="off" autocorrect="off" data-1p-ignore="true" class="autocomplete__input input flex flex-wrap position-relative" data-autocomplete-target="input" data-action="input-&gt;autocomplete#search keydown-&gt;autocomplete#didPressKey" type="text" name="rooms_direct[user_ids_input]" id="rooms_direct_user_ids_input" />
+          <input autocomplete="off" autocorrect="off" data-1p-ignore="true" class="autocomplete__input input flex flex-wrap position-relative" data-autocomplete-target="input" data-action="input-&gt;autocomplete#search keydown-&gt;autocomplete#didPressKey" type="text" name="rooms_direct[user_ids_input]" id="ping_people" />
         </div>
       </section>
 
@@ -24,7 +24,7 @@
         <img aria-hidden="true" src="{{ ctx.asset("check.svg") }}" />
         <span class="for-screen-reader">Start Ping</span>
 </button></form>
-    <span class="txt-small translucent pad-inline-half center">Type names to ping someone…</span>
+    <label class="txt-small translucent pad-inline-half center" for="ping_people">Type names to ping someone…</label>
   </div>
 </turbo-frame>
 {%- endblock %}

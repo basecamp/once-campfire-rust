@@ -1,4 +1,4 @@
-<li class="flex align-center gap margin-none {% if user.banned() %}banned{% endif %}">
+<li class="flex align-center gap margin-none {% if user.banned() %}banned{% endif %}" role="listitem">
   <figure class="avatar flex-item-no-shrink" style="--avatar-size: 3.75ch;">
     {{ h::avatar_tag(ctx, user.avatar(), h::attrs().loading("lazy")) }}
   </figure>

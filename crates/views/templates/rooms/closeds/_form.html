@@ -30,7 +30,7 @@
     {{ h::user_filter_search_tag() }}
     {%- endif %}
 
-    <div data-filter-target="list" contents>
+    <div data-filter-target="list" role="presentation" contents>
       {%- let selected = true %}
       {%- for user in form.selected_users %}
       {% include "rooms/closeds/_user.html" %}

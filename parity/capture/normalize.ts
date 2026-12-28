@@ -102,7 +102,7 @@ function walk(node: any, depth: number, out: string[], options: NormalizeOptions
       return
     }
   }
-  const tag = node.tagName as string
+  const tag = isPingHint(node) ? "label" : node.tagName as string
   if (isForgeryToken(tag, node.attrs) || isNewControllerMarkup(tag, node.attrs) || isPushServiceNotice(node.attrs)) return
   if (isCustomStyles(tag, node.attrs)) {
     out.push(`${indent}<!-- custom styles -->`)
@@ -110,6 +110,7 @@ function walk(node: any, depth: number, out: string[], options: NormalizeOptions
   }
   const attrs = node.attrs
     .filter((a: any) => !isNoticeName(a))
+    .filter((a: any) => !isAddedForScreenReaders(tag, a, node.attrs))
     .map(boostAction)
     .map((a: any) => relativeCopyLink(node.attrs, a))
     .sort((a: any, b: any) => a.name.localeCompare(b.name))
@@ -185,6 +186,25 @@ function isPushServiceNotice(attrs: any[]): boolean {
 
 function isNoticeName(attr: any): boolean {
   return ["id", "aria-labelledby"].includes(attr.name) && attr.value.startsWith("notifications_not_allowed_title_")
+}
+
+// The roles and names the pages have for screen readers and the frozen Rails app doesn't (README,
+// Known differences): people as list items, the ping field's hint as its label, and no
+// `aria-multiline` on the editor around the text box that has it.
+function isAddedForScreenReaders(tag: string, attr: any, attrs: any[]): boolean {
+  const value = (name: string) => attrs.find((a: any) => a.name === name)?.value
+  switch (attr.name) {
+    case "role": return (tag === "li" && attr.value === "listitem") ||
+      (attr.value === "presentation" && (value("id") === "account_users" || value("data-filter-target") === "list"))
+    case "aria-multiline": return tag === "lexxy-editor"
+    case "id": return tag === "input" && ["ping_people", "rooms_direct_user_ids_input"].includes(attr.value)
+    case "for": return attr.value === "ping_people"
+    default: return false
+  }
+}
+
+function isPingHint(node: any): boolean {
+  return node.tagName === "span" && node.childNodes.length === 1 && node.childNodes[0].value === "Type names to ping someone…"
 }
 
 // The inline boost link's `action`, which the frozen Rails app doesn't write as the data attribute

@@ -10,7 +10,7 @@ mod page_differences;
 use std::collections::HashMap;
 use std::path::PathBuf;
 
-use self::page_differences::with_page_differences;
+use self::page_differences::tokens_with_page_differences;
 use campfire_views::{AccountSummary, CurrentUser, Platform, ViewContext};
 use serde::de::DeserializeOwned;
 use serde_json::Value;
@@ -99,10 +99,8 @@ impl Golden {
     fn expected(&self) -> Vec<String> {
         let mut messages = Vec::new();
         collect_messages(&self.json["input"], &mut messages);
-        without_forgery_tokens(serde_json::from_value(self.json["expected"].clone()).unwrap())
-            .into_iter()
-            .map(|token| with_page_differences(with_record_ids(token, &messages)))
-            .collect()
+        let expected = without_forgery_tokens(serde_json::from_value(self.json["expected"].clone()).unwrap());
+        tokens_with_page_differences(expected.into_iter().map(|token| with_record_ids(token, &messages)).collect())
     }
 
     /// Asserts DOM parity. Pages compare the regions the page fills (title, the head block,
