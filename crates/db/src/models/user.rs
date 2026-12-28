@@ -453,7 +453,8 @@ impl User {
             })?;
         let mut seen = Vec::new();
         for ip in ips.into_iter().flatten().filter(|ip| !ip.trim().is_empty()) {
-            if !seen.contains(&ip) {
+            // As in current Rails: a ban can't hold a private address, and the user is banned without it
+            if !seen.contains(&ip) && Ban::is_public_address(&ip) != Some(false) {
                 Ban::create(tx, self.id, &ip)?;
                 seen.push(ip);
             }

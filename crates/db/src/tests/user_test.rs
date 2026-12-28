@@ -256,10 +256,38 @@ fn ban_creates_bans_from_session_ips_and_removes_sessions() {
 }
 
 #[test]
-fn ban_rejects_private_session_ips() {
+fn ban_skips_private_session_ips() {
+    let t = TestDb::new();
+    let kevin = id("kevin");
+    t.write(move |tx| {
+        for ip in ["192.168.1.1", "::ffff:192.168.1.20", "127.0.0.1", "203.0.113.1"] {
+            Session::start(tx, &User::find(tx.conn(), kevin)?, None, Some(ip))?;
+        }
+        Ok(())
+    });
+    let mut user = user(&t, "kevin");
+    t.write(move |tx| user.ban(tx));
+    assert_eq!(t.read(|c| User::find(c, kevin)).status, Status::Banned);
+    assert_eq!(t.read(|c| Session::count_for_user(c, kevin)), 0);
+    assert_eq!(t.read(|c| Ban::for_user(c, kevin)).iter().map(|b| b.ip_address.clone()).collect::<Vec<_>>(), ["203.0.113.1"]);
+}
+
+#[test]
+fn ban_someone_who_only_signed_in_from_private_ips() {
     let t = TestDb::new();
     let kevin = id("kevin");
     t.write(move |tx| Session::start(tx, &User::find(tx.conn(), kevin)?, None, Some("192.168.1.1")).map(|_| ()));
+    let mut user = user(&t, "kevin");
+    t.write(move |tx| user.ban(tx));
+    assert_eq!(t.read(|c| User::find(c, kevin)).status, Status::Banned);
+    assert!(t.read(|c| Ban::for_user(c, kevin)).is_empty());
+}
+
+#[test]
+fn ban_fails_on_a_session_ip_that_isnt_one() {
+    let t = TestDb::new();
+    let kevin = id("kevin");
+    t.write(move |tx| Session::start(tx, &User::find(tx.conn(), kevin)?, None, Some("not an address")).map(|_| ()));
     let mut user = user(&t, "kevin");
     assert!(t.try_write(move |tx| user.ban(tx)).is_err());
     assert_eq!(t.read(|c| User::find(c, kevin)).status, Status::Active, "rolled back");

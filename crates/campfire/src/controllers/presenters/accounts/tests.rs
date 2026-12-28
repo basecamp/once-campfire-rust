@@ -615,10 +615,9 @@ async fn bans_and_unbans() {
     assert_redirect(&admin.form("delete", &action, &[]).await, &format!("http://campfire.test/users/{jz}"));
 }
 
-/// `bans.create!` refuses a private address, which Rails answers with a 422 (`RecordInvalid`), and
-/// nothing of the ban is kept.
+/// A ban can't hold a private address, and the user is banned without it.
 #[tokio::test]
-async fn a_ban_from_a_private_address_is_unprocessable() {
+async fn someone_who_signed_in_from_a_private_address_can_be_banned() {
     let Some(test) = boot_seed("default").await else { return };
     let jz: i64 = test.label("users.jz").parse().unwrap();
     let db = &test.booted.app.db;
@@ -629,11 +628,10 @@ async fn a_ban_from_a_private_address_is_unprocessable() {
     let mut admin = test.browser("198.51.100.18");
     admin.sign_in(&test.label("emails.david")).await;
     let reply = admin.form("post", &format!("/users/{jz}/ban"), &[]).await;
-    assert_eq!(reply.status, StatusCode::UNPROCESSABLE_ENTITY);
-    assert!(reply.text().contains("That didn’t work (422)"), "{}", reply.text());
+    assert_redirect(&reply, &format!("http://campfire.test/users/{jz}"));
 
     let user = db.read(move |conn| campfire_db::User::find(conn, jz)).await.unwrap();
-    assert_eq!(user.status, campfire_db::Status::Active);
+    assert_eq!(user.status, campfire_db::Status::Banned);
     let bans = db.read(move |conn| Ok(conn.query_row("SELECT COUNT(*) FROM bans WHERE user_id = ?", [jz], |row| row.get::<_, i64>(0))?));
     assert_eq!(bans.await.unwrap(), 0);
 }
